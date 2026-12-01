@@ -4,6 +4,10 @@ const {
   CapexColumnTerminologyBatch3Page,
 } = require("../pages/capexColumnTerminologyBatch3Page");
 const { Logger } = require("../utils/logger");
+// Added 2026-11-25 (insert-only): "Save for everyone" now asks for confirmation (see util header).
+const {
+  confirmSaveForEveryoneIfAsked,
+} = require("../utils/tableSettingsSaveForEveryone");
 
 test.use({
   storageState: "sessionState.json",
@@ -191,6 +195,67 @@ test.describe("FEAT-1236 Column terminology (CapEx)", () => {
   test("TC559 @regression @capex FEAT-1236 : Verify a custom label persists as the CapEx header without changing data, totals, sorting or other columns", async ({
     page,
   }) => {
+    // Added 2026-11-25 (insert-only). MCP-verified root cause of "renaming changed row data": this
+    // case's own "sort by the renamed header" click is saved by the app as the user's CapEx sort
+    // (table-view-config __defaultConfig.sorting) and cycles desc → none → asc across runs, so each
+    // run starts from a different row order (and asc ties many $223,500.27 rows). Start every run
+    // from the same state — no saved sort (only `sorting` is cleared; other settings/views are kept,
+    // MCP-verified) — reload, and let the first row settle before the "before" snapshot.
+    const sortReset = await page.evaluate(async () => {
+      const read = async () =>
+        (
+          await (
+            await fetch("/api/table-view-config?tableName=capex_tracker")
+          ).json()
+        ).config || {};
+      const current = await read();
+      const defaults = current.__defaultConfig || {};
+      if (!((defaults.sorting && defaults.sorting.columns) || []).length)
+        return { changed: false, had: JSON.stringify(defaults.sorting || null) };
+      const res = await fetch("/api/table-view-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tableName: "capex_tracker",
+          config: {
+            ...current,
+            __defaultConfig: { ...defaults, sorting: { columns: [] } },
+          },
+        }),
+      });
+      return {
+        changed: true,
+        had: JSON.stringify(defaults.sorting),
+        status: res.status,
+      };
+    });
+    if (sortReset.changed) {
+      expect(
+        sortReset.status,
+        "FAIL: clearing the saved CapEx sort must succeed"
+      ).toBe(200);
+      Logger.info(
+        `TC559: cleared the saved CapEx sort ${sortReset.had} so every run starts from the same row order`
+      );
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await t.capex.waitForShellReady();
+    }
+    let settledFirstRow = null;
+    await expect
+      .poll(
+        async () => {
+          const now = await t.getFirstDataRow();
+          const stable = now !== "" && now === settledFirstRow;
+          settledFirstRow = now;
+          return stable;
+        },
+        {
+          message: "FAIL: the CapEx first row must settle before the snapshot",
+          timeout: 60000,
+          intervals: [2000],
+        }
+      )
+      .toBe(true);
     const headersBefore = await t.getHeaders();
     // Added 2026-11-19 (insert-only): MCP-verified (headed, CapEx Tracker) — the grid now has 22
     // columns (app commit 35306fd43 added the lifetime/proforma ones) and only draws those inside
@@ -283,6 +348,11 @@ test.describe("FEAT-1236 Column terminology (CapEx)", () => {
     ).toEqual(totalsBefore[FIN]);
 
     Logger.step(`Sort by the renamed "${CUSTOM}" header`);
+    // Added 2026-11-25 (insert-only). 4-worker headed run: TC28 (parallel) added invoices and a
+    // property between the start of TC559 and this point (Total Net Paid 274 → 299, rows 69 → 70),
+    // so the sort checks compared against stale data. Re-take the grid snapshot right before
+    // sorting: the checks below then measure only what sorting changes.
+    rowsBefore.splice(0, rowsBefore.length, ...(await gridRowTexts()));
     await t.sortByHeader(CUSTOM);
     const sorted = await t.getGridRowTexts();
     // Added 2026-11-19 (insert-only): grid data rows, see rowsBefore above.
@@ -402,6 +472,20 @@ test.describe("FEAT-1236 Column terminology (CapEx)", () => {
     Logger.step(`Try to label "${FIN}" as "${FIN2}" (another column's label)`);
     // Opening the drawer fires GET /api/table-view-config?labels=1; its response re-renders the
     // display-name textboxes and wipes anything typed before it lands (MCP-verified 2026-11-06).
+    // Added 2026-11-25 (insert-only): same change TC558 documents — the labels GET now fires once at
+    // page load and opening Table settings fires none, so the wait below could never resolve (TC562
+    // 60s timeout, headed runs 3 & 4). Once the drawer is open, read the labels from the page itself:
+    // the same GET the wait expects, without touching the drawer's textboxes.
+    const tc562LabelsRead = t.ts.drawer
+      .waitFor({ state: "visible", timeout: 60000 })
+      .then(() =>
+        page.evaluate(() =>
+          fetch("/api/table-view-config?tableName=capex_tracker&labels=1").then(
+            r => r.status
+          )
+        )
+      )
+      .catch(() => null);
     const [labelsLoad] = await Promise.all([
       page.waitForResponse(
         res =>
@@ -422,6 +506,12 @@ test.describe("FEAT-1236 Column terminology (CapEx)", () => {
       "FAIL: typed label was reset"
     ).toHaveValue(FIN2);
     await expect(t.ts.saveForEveryoneButton).toBeEnabled({ timeout: 10000 });
+    // Added 2026-11-25 (insert-only): the click below only opens the "Save for everyone"
+    // confirmation (MCP-verified); confirm it so the PUT is sent. The 400 is asserted below.
+    expect(await tc562LabelsRead, "FAIL: labels read after Table settings opened").toBe(200);
+    const tc562Confirmed = confirmSaveForEveryoneIfAsked(page, {
+      expectStatus: null,
+    });
     const [response] = await Promise.all([
       page.waitForResponse(
         res =>
@@ -432,6 +522,7 @@ test.describe("FEAT-1236 Column terminology (CapEx)", () => {
       ),
       t.ts.saveForEveryoneButton.click(),
     ]);
+    await tc562Confirmed; // Added 2026-11-25 (insert-only): confirmation handled before asserting
     expect(
       response.status(),
       "FAIL: duplicate label should be rejected by the server"

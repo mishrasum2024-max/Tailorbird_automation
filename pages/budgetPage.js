@@ -864,6 +864,19 @@ exports.BudgetJob = class BudgetJob {
     const dialog = this.page.getByRole("dialog", {
       name: "Name this budget revision",
     });
+    // Added 2026-12-02 (insert-only). TC13 TC224 headed run: "Create First Budget" was clicked (trace:
+    // click OK, button shown pressed) but the dialog never opened. Reproduced live via MCP on the same
+    // new property: in 1 of 3 fresh loads the first click did nothing and a second click opened
+    // "Name this budget revision" at once. Re-click until the dialog is open.
+    if (!(await dialog.isVisible().catch(() => false))) {
+      Logger.info('"Name this budget revision" did not open — clicking the budget button again.');
+      await expect(async () => {
+        if (!(await dialog.isVisible().catch(() => false))) {
+          await budget.reviseBudgetsBtn.click();
+        }
+        await expect(dialog).toBeVisible({ timeout: 5000 });
+      }, 'FAIL: "Name this budget revision" dialog must open').toPass({ timeout: 45000 });
+    }
 
     const randomTitle = `Budget Revision ${Date.now()}`;
 

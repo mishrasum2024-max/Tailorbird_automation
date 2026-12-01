@@ -1,5 +1,6 @@
 const { expect } = require("@playwright/test");
 const { Logger } = require("../utils/logger");
+const { ensureInvoiceTitleAndDateSet } = require("../utils/invoiceDateHelper");
 const { drawReportingLocators } = require("../locators/drawReportingLocator");
 const { AddColumnPage } = require("./addColumnPage");
 
@@ -834,6 +835,20 @@ exports.DrawReportingJob = class DrawReportingJob {
       draw.drawEditorDialog,
       "Draw editor must close after discarding"
     ).not.toBeVisible({ timeout: 45000 });
+    // Added 2026-12-02 (insert-only). TC28 TC448 headed run: after Discard the editor closed and no
+    // Active Draw card remained, but Create Draw stayed disabled for 45s. MCP-verified on the same
+    // property (Test_property7_CM_Fee_Automation): a fresh load shows Create Draw enabled and no draw
+    // in progress — the discard succeeded, only the button state was stale. Reload once if needed
+    // (the URL keeps ?propertyId=, so the property stays selected).
+    const reEnabled = await expect(draw.createDrawButton)
+      .toBeEnabled({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!reEnabled) {
+      Logger.info("Create Draw still disabled after Discard — reloading Draw Reporting once.");
+      await this.page.reload({ waitUntil: "domcontentloaded" });
+      await draw.createDrawButton.waitFor({ state: "visible", timeout: 80000 }).catch(() => {});
+    }
     await expect(
       draw.createDrawButton,
       "Create Draw button must re-enable once the only in-progress draw is discarded"
@@ -1916,6 +1931,8 @@ exports.DrawReportingJob = class DrawReportingJob {
         `Invoice amount cell must reflect the filled value, got "${confirmedAmount}"`
       ).toContain("10");
 
+      // Added 2026-12-01: Confirm Invoice stays disabled until Invoice Date is set (MCP-verified); fills Title/Date only when empty.
+      await ensureInvoiceTitleAndDateSet(this.page);
       await dialog
         .getByRole("button", { name: "Confirm Invoice", exact: true })
         .click();

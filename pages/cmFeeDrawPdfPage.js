@@ -1,5 +1,6 @@
 const { expect } = require("@playwright/test");
 const { Logger } = require("../utils/logger");
+const { ensureInvoiceTitleAndDateSet } = require("../utils/invoiceDateHelper");
 const { drawReportingLocators } = require("../locators/drawReportingLocator");
 const { cmFeeDrawPdfLocators } = require("../locators/cmFeeDrawPdfLocator");
 const { downloadAndExtractPdfText } = require("../utils/pdfTextExtractor");
@@ -75,6 +76,10 @@ exports.CMFeeDrawPdfPage = class CMFeeDrawPdfPage {
     const dialog = this.page
       .getByRole("dialog")
       .filter({ has: this.page.getByText("Invoice Details", { exact: true }) });
+    // Added 2026-11-25 (insert-only). 4-worker headed run (TC28 setup): the dialog did open — the
+    // failure snapshot shows "Invoice Details" with the new draft number — but only after the 45s
+    // below, because creating the draft invoice is slow under parallel load. Wait up to 80s first.
+    await dialog.waitFor({ state: "visible", timeout: 80000 }).catch(() => {});
     await expect(dialog, "Invoice Details dialog must open").toBeVisible({
       timeout: 45000,
     });
@@ -137,6 +142,8 @@ exports.CMFeeDrawPdfPage = class CMFeeDrawPdfPage {
       `Invoice amount cell must reflect the filled value, got "${confirmedAmount}"`
     ).toContain(String(amount));
 
+    // Added 2026-12-01: Confirm Invoice stays disabled until Invoice Date is set (MCP-verified); fills Title/Date only when empty.
+    await ensureInvoiceTitleAndDateSet(this.page);
     await dialog
       .getByRole("button", { name: "Confirm Invoice", exact: true })
       .click();

@@ -1,6 +1,11 @@
 const { expect } = require("@playwright/test");
 const { CapexColumnTerminologyPage } = require("./capexColumnTerminologyPage");
 const { Logger } = require("../utils/logger");
+// Added 2026-11-25 (insert-only): "Save for everyone" now asks for confirmation (see util header).
+const {
+  resetDraftToOrgDefault,
+  confirmSaveForEveryoneIfAsked,
+} = require("../utils/tableSettingsSaveForEveryone");
 
 /** Batch-2 additions for FEAT-1236 (CapEx Table settings). Extends, never edits, the batch-1 page. */
 class CapexColumnTerminologyExtrasPage extends CapexColumnTerminologyPage {
@@ -45,6 +50,7 @@ class CapexColumnTerminologyExtrasPage extends CapexColumnTerminologyPage {
   /** Sets labels for several columns at once ({standard: custom}) and saves for everyone. */
   async setLabelsForEveryone(map) {
     await this.columns.openTableSettings();
+    await resetDraftToOrgDefault(this.page); // Added 2026-11-25 (insert-only): labels-only org save
     for (const [standard, custom] of Object.entries(map)) {
       const box = this.ts.columnDisplayName(standard);
       await expect(box).toBeVisible({ timeout: 15000 });
@@ -52,6 +58,9 @@ class CapexColumnTerminologyExtrasPage extends CapexColumnTerminologyPage {
     }
     await expect(this.ts.saveForEveryoneButton).toBeEnabled({ timeout: 10000 });
     await this.ts.saveForEveryoneButton.click();
+    // Added 2026-11-25 (insert-only): confirm the "Save for everyone" modal and let its PUT finish
+    // before closing/reloading — otherwise closing the drawer dismissed it and nothing was saved.
+    await confirmSaveForEveryoneIfAsked(this.page);
     await this.columns.closeTableSettings();
     await this.page.reload({ waitUntil: "domcontentloaded" });
     await this.capex.waitForShellReady();

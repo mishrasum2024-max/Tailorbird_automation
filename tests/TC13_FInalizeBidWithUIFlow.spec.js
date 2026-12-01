@@ -16,6 +16,7 @@ const { InvoicePage } = require("../pages/invoicePage");
 const { Logger } = require("../utils/logger");
 const { ensureLeftPanelExpanded } = require("../utils/leftPanelExpander");
 const { AddColumnPage } = require("../pages/addColumnPage");
+const { forceGridFullWidth } = require("../utils/columnResizeHelper"); // Added 2026-12-02 (insert-only) for TC226
 
 test.use({
   storageState: "sessionState.json",
@@ -187,6 +188,14 @@ test.describe.serial("Finalize contract UI flow", () => {
     await page.waitForURL(/\/jobs\/\d+/, { timeout: 20000 }).catch(() => {});
     await page.waitForLoadState("domcontentloaded");
     await page.waitForTimeout(1500);
+    // Added 2026-12-02 (insert-only). Headed run: Create Job saved the job ("Mall in Noida_…", Draft) but
+    // the app stayed on the project's Jobs list (screenshot), so validateJobDetails found no Job Summary.
+    // TC06 already handles this no-redirect case; here open the new (only) job row through the existing
+    // ProjectJob.openJobSummary() (Jobs grid eye / View details).
+    if (!/\/jobs\/\d+/.test(page.url())) {
+      Logger.info(`TC224: Create Job did not open the job (still on ${page.url()}) — opening it from the Jobs list.`);
+      await projectJob.openJobSummary();
+    }
 
     await prop.validateJobDetails({
       "Job Name": jobTitle,
@@ -279,6 +288,25 @@ test.describe.serial("Finalize contract UI flow", () => {
     Logger.success("TC224 Scenario 2: Cost Item column restored ✓");
 
     Logger.step("TC224: Jobs menu contract grid + finalize (TC47_NEW_UI)");
+    // Added 2026-12-02 (insert-only). Headed run: the contract-row cell edits didn't commit (screenshot:
+    // two rows, blank Scope) and the helper's fill landed on a row checkbox. The same helper failed once
+    // in TC22's chain tonight and passed on attempt 2 via ApprovalE2EPage._finalizeContractWithRetry,
+    // whose notes document this flake and why a retry is safe (the helper purges blank-Scope rows and
+    // reopens the job each time). Give TC224 the same 3 attempts.
+    {
+      test.setTimeout(1080000); // up to 3 finalize attempts on top of the chain (was 8 min total)
+      const finalizeOnce = projectJob.runTc47NewUiContractFinalize.bind(projectJob);
+      projectJob.runTc47NewUiContractFinalize = async data => {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            return await finalizeOnce(data);
+          } catch (e) {
+            Logger.info(`TC224: finalize attempt ${attempt}/3 failed (${String(e.message).split("\n")[0]})`);
+            if (attempt === 3) throw e;
+          }
+        }
+      };
+    }
     await projectJob.runTc47NewUiContractFinalize(projectData);
 
     Logger.success("TC224: Full chain completed");
@@ -545,6 +573,10 @@ test.describe.serial("Finalize contract UI flow", () => {
         invoiceRow,
         `Row with invoice ID "${invoiceId}" must be visible`
       ).toBeVisible({ timeout: 30000 });
+      // Added 2026-12-02 (insert-only). Headed run (1280px): the failure snapshot's row ends at
+      // "Financial Type" — revo-grid hadn't mounted the Amount column. MCP-verified at 1920px the same
+      // All Approvals row for #40778 shows Amount "$0". Widen the grid (shared helper, visual-only).
+      await forceGridFullWidth(page);
       await expect(
         invoiceRow.getByText(invoiceAmountFormatted),
         `Amount "${invoiceAmountFormatted}" must be in the row`

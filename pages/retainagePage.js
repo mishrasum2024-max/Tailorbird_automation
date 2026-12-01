@@ -4,6 +4,9 @@ const { retainageLocators } = require("../locators/retainageLocator");
 const {
   waitForReadyRecoveringErrors,
 } = require("../utils/errorLoadingDataRecovery");
+const {
+  ensureInvoiceTitleAndDateSet,
+} = require("../utils/invoiceDateHelper");
 
 /**
  * Retainage UI lives inside the existing Invoice tab / Invoice Details drawer — there is no
@@ -582,6 +585,9 @@ class RetainagePage {
    * @returns {Promise<{approved: boolean, errorMessage: string|null}>}
    */
   async confirmInvoice() {
+    // Added 2026-12-01: Confirm Invoice stays disabled until Invoice Date is set (MCP-verified on
+    // job 4304); Title is filled alongside it. Each is skipped when already set or not shown.
+    await ensureInvoiceTitleAndDateSet(this.page);
     Logger.step("Clicking Confirm Invoice");
     await this.loc.confirmInvoiceButton.click();
     await expect(this.loc.confirmInvoiceConfirmationDialog).toBeVisible({

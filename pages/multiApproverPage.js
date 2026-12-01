@@ -2,6 +2,7 @@ const { expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
 const { Logger } = require("../utils/logger");
+const { ensureInvoiceTitleAndDateSet } = require("../utils/invoiceDateHelper");
 const { multiApproverLocators } = require("../locators/multiApproverLocator");
 
 class MultiApproverPage {
@@ -153,6 +154,9 @@ class MultiApproverPage {
    */
   async confirmInvoiceIfDraft(invoiceNumber) {
     await this.openInvoiceFromList(invoiceNumber);
+    // Added 2026-12-01: isInvoiceDraft() reads "Confirm Invoice enabled", which a draft only is once
+    // Invoice Date is set — so set Title/Date first (skipped when already set or read-only).
+    await ensureInvoiceTitleAndDateSet(this.page);
     const isDraft = await this.isInvoiceDraft();
     if (!isDraft) {
       Logger.info(

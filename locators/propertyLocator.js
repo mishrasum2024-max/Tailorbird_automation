@@ -212,10 +212,12 @@ function addressInputStrategies(page) {
       locator: page.getByPlaceholder("Enter address", { exact: true }),
     },
     {
-      name: "position:dialog-input[1]",
+      // MCP-verified 2026-11-30: a "PMS Property ID" input now sits at index 1 (after Name), shifting
+      // every later field by one: Name/PMS Property ID/Address/City/State/Zipcode/Legal Name/Legal Address/Type.
+      name: "position:dialog-input[2]",
       locator: page
         .locator('[role="dialog"] input:not([type="hidden"])')
-        .nth(1),
+        .nth(2),
     },
   ];
 }
@@ -228,10 +230,12 @@ function cityInputStrategies(page) {
       locator: page.getByPlaceholder("Enter city"),
     },
     {
-      name: "position:dialog-input[2]",
+      // MCP-verified 2026-11-30: a "PMS Property ID" input now sits at index 1 (after Name), shifting
+      // every later field by one: Name/PMS Property ID/Address/City/State/Zipcode/Legal Name/Legal Address/Type.
+      name: "position:dialog-input[3]",
       locator: page
         .locator('[role="dialog"] input:not([type="hidden"])')
-        .nth(2),
+        .nth(3),
     },
   ];
 }
@@ -244,10 +248,12 @@ function stateInputStrategies(page) {
       locator: page.getByPlaceholder("Enter state"),
     },
     {
-      name: "position:dialog-input[3]",
+      // MCP-verified 2026-11-30: a "PMS Property ID" input now sits at index 1 (after Name), shifting
+      // every later field by one: Name/PMS Property ID/Address/City/State/Zipcode/Legal Name/Legal Address/Type.
+      name: "position:dialog-input[4]",
       locator: page
         .locator('[role="dialog"] input:not([type="hidden"])')
-        .nth(3),
+        .nth(4),
     },
   ];
 }
@@ -260,10 +266,12 @@ function zipInputStrategies(page) {
       locator: page.getByPlaceholder("Enter zipcode"),
     },
     {
-      name: "position:dialog-input[4]",
+      // MCP-verified 2026-11-30: a "PMS Property ID" input now sits at index 1 (after Name), shifting
+      // every later field by one: Name/PMS Property ID/Address/City/State/Zipcode/Legal Name/Legal Address/Type.
+      name: "position:dialog-input[5]",
       locator: page
         .locator('[role="dialog"] input:not([type="hidden"])')
-        .nth(4),
+        .nth(5),
     },
   ];
 }
@@ -292,10 +300,12 @@ function typeInputStrategies(page) {
     // fields ahead of Type, shifting it from index 5 to index 7 in dialog input order
     // (Name/Address/City/State/Zipcode/Legal Name/Legal Address/Type/...).
     {
-      name: "position:dialog-input[7]",
+      // MCP-verified 2026-11-30: a "PMS Property ID" input now sits at index 1 (after Name), shifting
+      // every later field by one: Name/PMS Property ID/Address/City/State/Zipcode/Legal Name/Legal Address/Type.
+      name: "position:dialog-input[8]",
       locator: page
         .locator('[role="dialog"] input:not([type="hidden"])')
-        .nth(7),
+        .nth(8),
     },
   ];
 }

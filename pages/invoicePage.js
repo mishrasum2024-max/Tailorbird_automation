@@ -1,5 +1,6 @@
 const { expect } = require("@playwright/test");
 const { Logger } = require("../utils/logger");
+const { ensureInvoiceTitleAndDateSet } = require("../utils/invoiceDateHelper");
 const { invoiceLocators } = require("../locators/invoiceLocator");
 const { changeOrderLocators } = require("../locators/changeOrderLocator");
 const { resetActiveFilters } = require("../utils/filterResetHelper");
@@ -2801,6 +2802,8 @@ class InvoicePage {
     Logger.step(
       "Confirming invoice (handling confirmation modal if present)..."
     );
+    // Added 2026-12-01: Confirm Invoice stays disabled until Invoice Date is set (MCP-verified); fills Title/Date only when empty.
+    await ensureInvoiceTitleAndDateSet(this.page);
     const confirmInvoiceBtn = this.page.getByRole("button", {
       name: /confirm invoice/i,
     });

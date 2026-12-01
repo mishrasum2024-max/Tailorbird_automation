@@ -821,6 +821,27 @@ test.describe("Project and Jobs", () => {
             }
           )
           .toBe(0);
+        // Insert-only (2026-11-30): a mandatory run failed here with 2 filled Scope cells for 1
+        // imported row right after the blank row was deleted, while the backend held a single row
+        // and the case passed when re-run alone — RevoGrid re-renders the deleted row's slot and
+        // can briefly paint the remaining row twice. Wait (bounded) until every rendered row is a
+        // distinct data-rgrow and the count matches, then let the original assertion below decide.
+        // Resolves immediately when the grid is already settled; never changes a pass into a fail.
+        await expect
+          .poll(
+            async () => {
+              const rows = await readScopes();
+              const distinct = new Set(rows.map(r => r.rgrow)).size;
+              return distinct === rows.length ? rows.length : -1;
+            },
+            { timeout: 15000, intervals: [500, 1000, 2000] }
+          )
+          .toBe(filledRows.length)
+          .catch(async () => {
+            Logger.info(
+              `Contract grid still not settled after 15s: ${JSON.stringify(await readScopes())}`
+            );
+          });
         const after = await readScopes();
         expect(
           after.length,

@@ -1,0 +1,275 @@
+{
+  "_comment": "Reconcile Invoice drawer expected data (org Big 4 Properties). Verified live on beta 2026-12-01. The Reconcile button is exercised with its pre-flight request aborted, so nothing is ever written.",
+  "organizationName": "Big 4 Properties",
+  "propertyName": "Overland Station",
+  "sessionFile": "ReconciliationUserSessionState.json",
+  "env": {
+    "email": "RECON_USER_EMAIL",
+    "password": "RECON_USER_PASSWORD"
+  },
+  "paths": {
+    "dashboard": "/financials/capex",
+    "organizationSelection": "organization-selection"
+  },
+  "api": {
+    "hubList": "/api/bird-table?table_name=invoice_reconciliation",
+    "hubListMarker": "table_name=invoice_reconciliation",
+    "reconciliation": "/api/reconciliation/",
+    "jobs": "/api/jobs?propertyId=",
+    "vendors": "/api/jobs/0/vendors",
+    "jobIdParam": "?jobId=",
+    "currentOrganization": "/api/organization/current",
+    "preflight": "/api/bird-table/pre-flight-check",
+    "readOnlyPosts": [
+      "/api/authorization/check"
+    ]
+  },
+  "hub": {
+    "reconcileNeededStatus": "reconcile_needed",
+    "rowActionTooltip": "Reconcile Invoice",
+    "absentRowActions": [
+      "viewInvoice",
+      "markAsPaid"
+    ],
+    "reconcileRowActionCount": 2
+  },
+  "drawer": {
+    "title": "Reconcile Invoice",
+    "emptyValue": "—",
+    "pmsMessageTitle": "PMS Message",
+    "selectJobAlert": "Select a job above to assign contracts to invoice line items.",
+    "sections": {
+      "project": "Project Details",
+      "invoice": "Invoice Details",
+      "scope": "Invoice Scope Details",
+      "payable": "PMS Payable"
+    },
+    "labels": {
+      "property": "Property",
+      "job": "Job",
+      "contractNumber": "Contract #",
+      "vendor": "Vendor",
+      "invoiceNumber": "Invoice Number",
+      "invoiceAmount": "Invoice Amount",
+      "paidAmount": "Paid Amount",
+      "referenceNumber": "Reference Number"
+    },
+    "placeholders": {
+      "job": "Select job",
+      "lineBeforeJob": "Select a job first",
+      "vendor": "Select vendor",
+      "gl": "Select GL",
+      "unit": "Unit",
+      "scope": "Select scope",
+      "unitInteriorUnit": "Select unit"
+    },
+    "contractColumns": [
+      "Contract (Scope - Budget Category)",
+      "Invoice Amount"
+    ],
+    "nonContractColumns": [
+      "GL / Budget Category",
+      "Segment",
+      "Unit",
+      "Amount"
+    ],
+    "unitInteriorColumns": [
+      "Scope",
+      "Unit",
+      "Budget Item",
+      "Invoice Amount"
+    ],
+    "hints": {
+      "contract": "Assign a contract to all line items to reconcile.",
+      "nonContract": "Select a vendor and a GL account for every line item to reconcile."
+    },
+    "reconcileButton": "Reconcile Invoice",
+    "glSelectedSeparator": " · "
+  },
+  "jobSelector": {
+    "labelSeparator": " · ",
+    "approvedStatus": "Approved",
+    "noMatchTerm": "zzq_no_such_job_automation",
+    "jobTypes": {
+      "nonContract": "non-contract",
+      "unitInterior": "unit-interior"
+    },
+    "groupLabels": {
+      "capex": "Capex",
+      "non-contract": "Non Contract",
+      "unit-interior": "Unit Interior",
+      "construction-management-fee": "Construction Management Fee"
+    }
+  },
+  "payable": {
+    "providers": {
+      "yardi": "Yardi",
+      "entrata": "Entrata"
+    },
+    "headerFields": [
+      {
+        "label": "PMS Invoice ID",
+        "key": "pmsInvoiceId",
+        "format": "text"
+      },
+      {
+        "label": "Invoice Number",
+        "key": "invoiceNumber",
+        "format": "text"
+      },
+      {
+        "label": "Vendor",
+        "key": "vendor",
+        "format": "vendor"
+      },
+      {
+        "label": "Batch ID",
+        "key": "batchId",
+        "format": "text"
+      },
+      {
+        "label": "Invoice Date",
+        "key": "invoiceDate",
+        "format": "date"
+      },
+      {
+        "label": "Due Date",
+        "key": "dueDate",
+        "format": "date"
+      },
+      {
+        "label": "Post Date",
+        "key": "postDate",
+        "format": "date"
+      },
+      {
+        "label": "Post Month",
+        "key": "postMonth",
+        "format": "date"
+      },
+      {
+        "label": "Total Amount",
+        "key": "totalAmount",
+        "format": "money"
+      },
+      {
+        "label": "Amount Paid",
+        "key": "amountPaid",
+        "format": "money"
+      },
+      {
+        "label": "Amount Due",
+        "key": "amountDue",
+        "format": "money"
+      },
+      {
+        "label": "Tax",
+        "key": "taxAmount",
+        "format": "money"
+      },
+      {
+        "label": "Discount",
+        "key": "discountAmount",
+        "format": "money"
+      },
+      {
+        "label": "Shipping",
+        "key": "shippingAmount",
+        "format": "money"
+      },
+      {
+        "label": "Retention",
+        "key": "retentionAmount",
+        "format": "money"
+      },
+      {
+        "label": "Invoice Type",
+        "key": "invoiceType",
+        "format": "text"
+      },
+      {
+        "label": "Payment Method",
+        "key": "paymentMethod",
+        "format": "text"
+      },
+      {
+        "label": "Status",
+        "key": "status",
+        "format": "text"
+      },
+      {
+        "label": "Notes",
+        "key": "notes",
+        "format": "text"
+      }
+    ],
+    "lineColumns": [
+      {
+        "label": "Line ID",
+        "key": "lineId"
+      },
+      {
+        "label": "GL Account",
+        "key": "glAccount"
+      },
+      {
+        "label": "Category / Cost Code",
+        "key": "category"
+      },
+      {
+        "label": "Property",
+        "key": "property"
+      },
+      {
+        "label": "Building",
+        "key": "building"
+      },
+      {
+        "label": "Unit",
+        "key": "unit"
+      },
+      {
+        "label": "PMS Job",
+        "key": "pmsJob"
+      },
+      {
+        "label": "PO #",
+        "key": "poNumber"
+      },
+      {
+        "label": "Description",
+        "key": "description"
+      },
+      {
+        "label": "Qty",
+        "key": "quantity"
+      },
+      {
+        "label": "Payment",
+        "key": "payment"
+      },
+      {
+        "label": "Amount",
+        "key": "amount",
+        "alwaysShown": true
+      }
+    ]
+  },
+  "formats": {
+    "nameWithCode": "{name} (#{code})",
+    "nameWithHashCode": "{name} #{code}",
+    "hashCode": "#{code}",
+    "locale": "en-US"
+  },
+  "minimumLineItemsForMultiLineCase": 2,
+  "timeouts": {
+    "ui": 60000,
+    "slow": 120000,
+    "login": 90000
+  },
+  "preflight": {
+    "tableName": "invoice_reconciliation",
+    "nonContractMode": "non-contract",
+    "failedToastTitle": "Preflight check failed"
+  }
+}

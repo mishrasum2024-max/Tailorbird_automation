@@ -31,6 +31,7 @@
  */
 const { expect } = require("@playwright/test");
 const { Logger } = require("../utils/logger");
+const { ensureInvoiceTitleAndDateSet } = require("../utils/invoiceDateHelper");
 const { healingLocator } = require("../utils/locatorHealer");
 const { waitForReadyRecoveringErrors } = require("../utils/errorLoadingDataRecovery");
 const L = require("../locators/capexNonContractVendorLocator");
@@ -66,6 +67,38 @@ class CapexNonContractVendorPage {
   }
 
   async _rows(tableName) {
+    // Added 2026-12-01 (insert-only). MCP-verified: GET /api/bird-table?table_name=invoice now returns
+    // only a partial set (169 rows, 151 Draft) — approved invoices #40711/#40716 of job 7079 were
+    // missing, while "&jobId=7079" returned all 10 of that job's invoices (5 Approved). The app's own
+    // requests carry "?&jobId=". So for invoices, also read every non-contract job of this property
+    // job-scoped and merge by id — discovery, approve-on-behalf and the final status poll see them.
+    if (tableName === "invoice") {
+      const base = await this._getJson("/api/bird-table?table_name=invoice");
+      const merged = new Map((Array.isArray(base) ? base : base.rows || base.data || []).map(r => [Number(r.id), r]));
+      const jobs = (await this._rows("job")).filter(
+        jb => jb.job_type === "non-contract" && jb.property_name === this.propertyName
+      );
+      for (const jb of jobs) {
+        const scoped = await this._getJson(`/api/bird-table?table_name=invoice&jobId=${jb.id}`);
+        const scopedRows = Array.isArray(scoped) ? scoped : scoped.rows || scoped.data || [];
+        if (!scopedRows.length) continue;
+        // Job-scoped rows carry vendor_id but no job_id / property_id / vendor_name (MCP-verified).
+        // Names come from /api/jobs/<id>/vendors — the same call the invoice page's Vendor field makes.
+        const vendors = await this._getJson(`/api/jobs/${jb.id}/vendors`).catch(() => []);
+        const vendorName = new Map((Array.isArray(vendors) ? vendors : []).map(v => [Number(v.id), v.name]));
+        for (const r of scopedRows) {
+          merged.set(Number(r.id), {
+            job_id: jb.id,
+            project_id: jb.project_id,
+            property_id: jb.property_id,
+            vendor_name: vendorName.get(Number(r.vendor_id)),
+            ...merged.get(Number(r.id)),
+            ...r,
+          });
+        }
+      }
+      return [...merged.values()];
+    }
     const j = await this._getJson(`/api/bird-table?table_name=${tableName}`);
     return Array.isArray(j) ? j : j.rows || j.data || [];
   }
@@ -296,6 +329,8 @@ class CapexNonContractVendorPage {
     expect(Number(JSON.parse(amountRes.request().postData()).value), "FAIL: saved amount").toBe(amount);
 
     // Approve
+    // Added 2026-12-01: Confirm Invoice stays disabled until Invoice Date is set (MCP-verified); fills Title/Date only when empty.
+    await ensureInvoiceTitleAndDateSet(this.page);
     const confirmBtn = healingLocator(L.ncConfirmInvoiceButtonStrategies(page)).first();
     await expect(confirmBtn, "FAIL: Confirm Invoice must enable").toBeEnabled({ timeout: 45000 });
     const isApprove = r =>
@@ -360,6 +395,19 @@ class CapexNonContractVendorPage {
         await page.locator(`[role="row"][data-rgrow="${rg}"]`).getByRole("button", { name: "View Details" }).first().click();
         const drawer = page.getByRole("dialog", { name: "Approval Details" });
         const approveBtn = drawer.getByRole("button", { name: "Approve on Behalf" });
+        // Added 2026-12-01 (insert-only). Headed run: #40716 was approved on behalf at steps 1 and 2, but
+        // the invoice API still reported the old status, so the loop reopened the drawer for a step that
+        // doesn't exist. MCP-verified (Approvals → All Approvals → #40716 → View Details): the drawer read
+        // "2 of 2 approved" with no "Approve on Behalf" button. When every step is approved, stop here.
+        const approvalCount = drawer.getByText(/\d+ of \d+ approved/).first();
+        await approvalCount.waitFor({ state: "visible", timeout: SLOW }).catch(() => {});
+        const counted = ((await approvalCount.textContent().catch(() => "")) || "").match(/(\d+) of (\d+) approved/);
+        if (counted && counted[1] === counted[2]) {
+          Logger.info(`[TC609] #${inv.id}: drawer already shows "${counted[0]}" — no step left to approve`);
+          await page.keyboard.press("Escape");
+          await expect(drawer).toBeHidden({ timeout: 30000 }).catch(() => {});
+          break;
+        }
         await expect(approveBtn, `FAIL: "Approve on Behalf" must be offered for #${inv.id}`).toBeVisible({ timeout: SLOW });
         const res = page.waitForResponse(
           r => /\/api\/approvals\/\d+\/approve$/.test(r.url().split("?")[0]) && r.request().method() === "POST",
@@ -383,6 +431,9 @@ class CapexNonContractVendorPage {
   }
 
   async getJobInvoices(jobId) {
+    // Added 2026-12-01 (insert-only): the unscoped invoice list is partial (see _rows) — read job-scoped.
+    return (await this._rows("invoice")).filter(r => Number(r.job_id) === Number(jobId));
+    // eslint-disable-next-line no-unreachable
     const j = await this._getJson("/api/bird-table?table_name=invoice");
     return (j.rows || j.data || []).filter(r => Number(r.job_id) === Number(jobId));
   }
@@ -429,6 +480,15 @@ class CapexNonContractVendorPage {
       await link.click();
       await page.waitForURL(/financials\/capex/, { timeout: SLOW });
     } else {
+      // Added 2026-12-01 (insert-only). Headed run: open()'s 40s wait for the CapEx grid header ran out
+      // while beta was still loading — the failure snapshot shows the same grid (Property header + rows)
+      // fully rendered moments later. Warm the page first with the repo's slow-site wait (80s +
+      // "Error Loading Data" recovery) so the existing open() finds it ready.
+      await page.goto(`${BASE_URL}/financials/capex`, { waitUntil: "domcontentloaded" });
+      await waitForReadyRecoveringErrors(page, page.locator('[role="columnheader"]').first(), {
+        label: "CapEx grid",
+        timeout: 80000,
+      }).catch(() => {});
       await capexE2E.open();
     }
     await capexE2E.selectOnlyProperty(propertyName);

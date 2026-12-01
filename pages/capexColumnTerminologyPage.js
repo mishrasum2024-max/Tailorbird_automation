@@ -5,6 +5,11 @@ const { AddColumnPage } = require("./addColumnPage");
 const { tableSettingsLocators } = require("../locators/tableSettingsLocator");
 const { armCsvExportChoice } = require("../utils/exportMenu");
 const { Logger } = require("../utils/logger");
+// Added 2026-11-25 (insert-only): "Save for everyone" now asks for confirmation (see util header).
+const {
+  resetDraftToOrgDefault,
+  confirmSaveForEveryoneIfAsked,
+} = require("../utils/tableSettingsSaveForEveryone");
 
 /**
  * Column terminology on the CapEx Tracker: the "Table settings" drawer lets an org admin rename a
@@ -37,6 +42,9 @@ class CapexColumnTerminologyPage {
       `Rename "${currentLabel}" -> "${newLabel}" (save for everyone)`
     );
     await this.columns.openTableSettings();
+    // Added 2026-11-25 (insert-only): draft = org settings first, so the org save carries only the
+    // label and never shares this user's personal column order (MCP-verified side effect).
+    await resetDraftToOrgDefault(this.page);
     // The textbox is named after the column's standard label; the current value may be custom.
     const box = this.ts
       .columnDisplayName(currentLabel)
@@ -63,6 +71,9 @@ class CapexColumnTerminologyPage {
         )
         .catch(() => null);
       await this.ts.saveForEveryoneButton.click();
+      // Added 2026-11-25 (insert-only): MCP-verified — the click only opens the "Save for everyone"
+      // confirmation; the PUT the waiters above expect is sent when it is confirmed.
+      await confirmSaveForEveryoneIfAsked(this.page);
       const labelsSaveResponse = await labelsSaved;
       Logger.info(
         `Column label save → ${labelsSaveResponse ? labelsSaveResponse.status() : "no response within 60s"}`

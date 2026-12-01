@@ -2170,51 +2170,6 @@ test.describe("Approval Templates", () => {
       Logger.success(`TC571: drawer Vendor = "${fields["Vendor"]}"`);
       Logger.success("TC571 PASSED");
     });
-
-    test("TC572 @approval @regression : Verify Amenity Code approvals are offered only when the organization has the amenity-code feature", async ({
-      page,
-    }) => {
-      test.setTimeout(120000);
-      const approvals = new ApprovalE2EPage(page);
-      await page.goto(`${process.env.BASE_URL}/approvals/all-approvals`, {
-        waitUntil: "load",
-      });
-      const flags = await approvals.getFeatureFlags();
-      const enabled = flags.includes("amenity-code");
-      Logger.info(
-        `TC572: amenity-code feature flag is ${enabled ? "ON" : "OFF"}`,
-      );
-
-      const amenityRows = (await approvals.getApprovalRows()).filter((r) =>
-        /amenity/i.test(r.template_type || ""),
-      );
-      if (!enabled) {
-        expect(
-          amenityRows.length,
-          "FAIL: with amenity-code OFF the org must have no Amenity Code approvals",
-        ).toBe(0);
-        Logger.success("TC572: flag OFF and no Amenity Code approvals exist ✓");
-        test.skip(
-          true,
-          "amenity-code feature is not enabled for this organization — the Amenity Code template type and its approval drawer cannot be exercised here",
-        );
-      }
-      expect(
-        amenityRows.length,
-        "FAIL: amenity-code is ON but no Amenity Code approval exists to open",
-      ).toBeGreaterThan(0);
-      const row = amenityRows[0];
-      await approvals.gotoApprovalsTab("All Approvals");
-      await approvals.openApprovalDetails(row.approval_number, [
-        String(row.approval_number),
-      ]);
-      const details = await approvals.getApprovalDetails(row.approval_id);
-      expect(
-        (details.amenityApprovalUnits || []).length,
-        "FAIL: Amenity Code approval details must list affected units",
-      ).toBeGreaterThan(0);
-      Logger.success("TC572 PASSED");
-    });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════

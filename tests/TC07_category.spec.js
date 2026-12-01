@@ -14,6 +14,11 @@ const {
 const { CapexGridStabilityPage } = require("../pages/capexGridStabilityPage");
 const { AddColumnPage } = require("../pages/addColumnPage");
 const { ensureLeftPanelExpanded } = require("../utils/leftPanelExpander");
+// Added 2026-11-25 (insert-only): TC93 recovery from the transient "Error Loading Data" state.
+const {
+  waitForReadyRecoveringErrors,
+} = require("../utils/errorLoadingDataRecovery");
+const { healingLocator } = require("../utils/locatorHealer");
 
 test.use({
   storageState: "sessionState.json",
@@ -103,6 +108,23 @@ test.describe("Category tab", () => {
   test("TC93 @regression @category : Verify Category data table is displayed if present", async () => {
     await financialsCategoryPage.goToCategory();
     await expect(page).toHaveURL(/\/category/);
+    // Added 2026-11-25 (insert-only). Root cause (MCP-verified headed, dashboard → Financials →
+    // Category): when GET /api/bird-table?table_name=category fails, the page shows
+    // "Error Loading Data … Retry / Refresh Page" instead of the grid and stays that way, so the
+    // instant isTableVisible() check below returned false (the CI failure). A slow response is not
+    // the issue — the grid shell renders while data loads (~3s normally). Wait up to 80s for the grid
+    // (multi-locator over the page's table selectors), clicking Retry / reloading on the error banner.
+    test.setTimeout(240000);
+    await waitForReadyRecoveringErrors(
+      page,
+      healingLocator(
+        financialsCategoryPage.tableSelectors.map(selector => ({
+          name: `css:${selector}`,
+          locator: page.locator(selector).locator("visible=true"),
+        }))
+      ).first(),
+      { label: "Category grid", timeout: 80000 }
+    );
     const tableVisible = await financialsCategoryPage.isTableVisible();
     expect(
       tableVisible,

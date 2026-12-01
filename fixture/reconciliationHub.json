@@ -1,0 +1,394 @@
+{
+  "_comment": "Reconciliation Hub expected data. Values verified live (headed browser, beta.tailorbird.com, owner org QA Automations Org_2026) on 2026-11-30 and 2026-12-01. Seed = invoice #40497 on Test property8 for Reconcile flow, created 2026-12-01 to replace #40405 (paid by mistake during exploration). Update the seed block if that record is ever changed. Amounts typed by automation stay between $5 and $8.",
+  "path": "/reconciliation-hub",
+  "tabQueryInvoices": "tab=invoices",
+  "leftPanel": {
+    "label": "Reconciliation Hub",
+    "position": 1,
+    "previousItem": "Properties",
+    "approvalsLabel": "Approvals"
+  },
+  "api": {
+    "listTable": "table_name=invoice_reconciliation",
+    "listPath": "/api/bird-table?table_name=invoice_reconciliation",
+    "invoiceTablePath": "/api/bird-table?table_name=invoice",
+    "reconciliation": "/api/reconciliation",
+    "viewConfig": "/api/table-view-config",
+    "birdCells": "/api/bird-table/cells",
+    "birdRows": "/api/bird-table/rows",
+    "currentOrganization": "/api/organization/current"
+  },
+  "breadcrumb": {
+    "home": "Home",
+    "current": "Reconciliation Hub",
+    "homeHref": "/"
+  },
+  "tabs": {
+    "invoices": "Invoices",
+    "po": "PO"
+  },
+  "toolbar": {
+    "searchPlaceholder": "Search...",
+    "searchButton": "Search",
+    "clearSearchButton": "Clear search",
+    "filter": "Filter",
+    "view": "View",
+    "table": "Table",
+    "export": "Export",
+    "archive": "Archive",
+    "tableTestId": "bt-table-action"
+  },
+  "tooltips": {
+    "filterOneActive": "Filter table rows (1 active)",
+    "view": "Save and switch between table views",
+    "table": "Table settings",
+    "export": "Export current table data",
+    "viewInvoice": "View Invoice",
+    "markAsPaid": "Mark as Paid"
+  },
+  "rowActions": {
+    "viewInvoice": "View Invoice",
+    "markAsPaid": "Mark as Paid",
+    "reconcile": "Reconcile Invoice",
+    "archive": "Archive Invoice",
+    "_iconComment": "Row action buttons expose no aria-label (only View Invoice has a title), verified 2026-12-01; the icon class is the only stable hook.",
+    "icons": {
+      "viewInvoice": "lucide-eye",
+      "markAsPaid": "lucide-circle-dollar-sign",
+      "reconcile": "lucide-pencil",
+      "archive": "lucide-archive"
+    },
+    "emptyStatusActionCount": 2,
+    "absentForEmptyStatus": [
+      "reconcile",
+      "archive"
+    ]
+  },
+  "emptyState": {
+    "title": "No invoice reconciliations added yet",
+    "subtitle": "Use + or Create Button to create one"
+  },
+  "noMatchSearchTerm": "ZZZ_NO_MATCH_RH_AUTOMATION",
+  "columns": [
+    "Property",
+    "PMS Property ID",
+    "Project",
+    "Job",
+    "Job Type",
+    "Financial Type",
+    "ID",
+    "Vendor",
+    "PMS Vendor ID",
+    "Title",
+    "Number",
+    "Invoice Date",
+    "Amount",
+    "Paid Amount",
+    "Payment Status",
+    "Reference Number",
+    "Remarks"
+  ],
+  "actionsColumn": "Actions",
+  "tableSettingsColumns": [
+    "Property",
+    "PMS Property ID",
+    "Project",
+    "Job",
+    "Job Type",
+    "Financial Type",
+    "ID",
+    "Vendor",
+    "PMS Vendor ID",
+    "Title",
+    "Number",
+    "Invoice Date",
+    "Amount",
+    "Paid Amount",
+    "Payment Status",
+    "Reference Number",
+    "Remarks",
+    "Archived"
+  ],
+  "headerButtonCount": 3,
+  "headerButtons": {
+    "group": {
+      "cssClass": "group-btn"
+    },
+    "pin": {
+      "cssClass": "pin-btn"
+    },
+    "sort": {
+      "cssClass": "sort-btn"
+    }
+  },
+  "sectionNames": {
+    "property": "Property",
+    "project": "Project",
+    "job": "Job",
+    "vendor": "Vendor",
+    "invoiceDate": "Invoice Date",
+    "paymentStatus": "Payment Status"
+  },
+  "csvColumns": {
+    "number": "Number",
+    "property": "Property",
+    "pmsPropertyId": "PMS Property ID",
+    "project": "Project",
+    "job": "Job",
+    "vendor": "Vendor",
+    "title": "Title",
+    "invoiceDate": "Invoice Date",
+    "amount": "Amount",
+    "paidAmount": "Paid Amount",
+    "paymentStatus": "Payment Status",
+    "referenceNumber": "Reference Number",
+    "remarks": "Remarks"
+  },
+  "paymentStatusValues": {
+    "reconcileNeeded": "reconcile_needed"
+  },
+  "laterRangeDays": 60,
+  "fillChars": {
+    "reference": "R",
+    "remarks": "M"
+  },
+  "filterPanel": {
+    "title": "Filters",
+    "appliedPrefix": "Applied Filters",
+    "resetFilters": "Reset Filters",
+    "filterOptions": "Filter Options",
+    "sections": [
+      "Property",
+      "Project",
+      "Job",
+      "Vendor",
+      "Invoice Date",
+      "Payment Status",
+      "Archived"
+    ],
+    "searchableSections": [
+      "Property",
+      "Project",
+      "Job",
+      "Vendor",
+      "Payment Status"
+    ],
+    "optionSearchPlaceholder": "Search...",
+    "blankOption": "Blank",
+    "fromLabel": "From",
+    "toLabel": "To",
+    "fromPlaceholder": "Select start date",
+    "toPlaceholder": "Select end date",
+    "clear": "Clear",
+    "apply": "Apply",
+    "chipSeparator": ": ",
+    "dateRangeSeparator": " - ",
+    "removeChipPrefix": "Remove ",
+    "removeChipSuffix": " filter",
+    "defaultChip": {
+      "section": "Archived",
+      "value": "False"
+    },
+    "paymentStatusOptions": [
+      "Blank",
+      "Submitted",
+      "Failed",
+      "Paid",
+      "Reconcile Needed"
+    ],
+    "reconcileNeededOption": "Reconcile Needed",
+    "archivedOptions": {
+      "true": "True",
+      "false": "False"
+    },
+    "fromChipPrefix": "From ",
+    "untilChipPrefix": "Until ",
+    "valueSeparator": ", "
+  },
+  "viewPopover": {
+    "title": "Save current view as",
+    "namePlaceholder": "Enter a view name",
+    "resetToDefault": "Reset to default",
+    "viewNamePrefix": "Auto_RH_view_",
+    "saveIcon": "lucide-check",
+    "cancelIcon": "lucide-x"
+  },
+  "tableSettings": {
+    "title": "Table settings",
+    "subtitle": "Invoice Reconciliation · changes preview live in the table",
+    "organizationDefault": "Organization default",
+    "unsavedChanges": "Unsaved changes",
+    "columnsSection": "Columns",
+    "columnsHelp": "Drag to reorder. Pin a column to keep it on the left. Dragging it out of the pinned columns unpins it.",
+    "rowsSection": "Rows & sections",
+    "rowsHelp": "Organize rows into sections. Drag sections to reorder and rename inline.",
+    "close": "Close",
+    "dragToReorder": "Drag to reorder",
+    "displayNameSuffix": " display name",
+    "pinPrefix": "Pin ",
+    "hidePrefix": "Hide ",
+    "showPrefix": "Show ",
+    "resetLabelPrefix": "Reset ",
+    "addColumn": "Add column",
+    "addSection": "Add section",
+    "cancel": "Cancel",
+    "saveForEveryone": "Save for everyone",
+    "saveChanges": "Save changes",
+    "resetToOrgDefault": "Reset to organization default",
+    "savedToastTitle": "Saved",
+    "savedToastMessage": "These column settings are saved for you.",
+    "hideColumn": "Project",
+    "renameColumn": "Job Type",
+    "renameColumnKey": "job_type",
+    "renameTo": "RH Job Type",
+    "addColumnForm": {
+      "columnName": "Column name",
+      "columnNamePlaceholder": "e.g. Site Contact",
+      "description": "Description",
+      "descriptionPlaceholder": "Enter column description",
+      "submit": "Add column"
+    }
+  },
+  "gridControls": {
+    "sortColumn": "Project",
+    "sortColumnKey": "project_id",
+    "sortOrders": [
+      "asc",
+      "desc"
+    ],
+    "pinColumn": "Job",
+    "pinColumnKey": "job_id",
+    "pinnedValue": "colPinStart",
+    "groupColumn": "Job Type",
+    "groupColumnKey": "job_type",
+    "jobTypeLabels": {
+      "capex": "Capex",
+      "construction-management-fee": "Construction Management Fee",
+      "non-contract": "Non Contract",
+      "unit-interior": "Unit Interior"
+    }
+  },
+  "export": {
+    "fileName": "invoice_reconciliation-data.csv"
+  },
+  "bulkArchive": {
+    "modalTitle": "Archive Invoices",
+    "messageSingular": "Archive {count} invoice? Archived invoices will no longer appear in active views.",
+    "messagePlural": "Archive {count} invoices? Archived invoices will no longer appear in active views.",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "toastTitle": "Invoices archived",
+    "toastMessageSingular": "{count} invoice archived.",
+    "toastMessagePlural": "{count} invoices archived."
+  },
+  "markAsPaid": {
+    "title": "Mark as Paid",
+    "labels": {
+      "vendor": "Vendor",
+      "invoiceNumber": "Invoice #",
+      "invoiceDate": "Invoice Date",
+      "amount": "Amount",
+      "paidAmount": "Paid Amount",
+      "paymentDate": "Payment Date",
+      "referenceNumber": "Reference Number",
+      "remarks": "Remarks"
+    },
+    "requiredMarker": " *",
+    "referencePlaceholder": "e.g. check number, ACH trace ID",
+    "remarksPlaceholder": "e.g. paid out of escrow account",
+    "cancel": "Cancel",
+    "confirm": "Confirm Payment",
+    "errors": {
+      "invalidAmount": "Please enter a valid paid amount",
+      "mismatchPrefix": "Paid amount must match the invoice amount of "
+    },
+    "mismatchAmount": "7.00",
+    "zeroAmount": "0",
+    "referenceMaxLength": 64,
+    "remarksMaxLength": 500,
+    "overflowLength": {
+      "reference": 70,
+      "remarks": 600
+    },
+    "referencePrefix": "AUTO-RH-",
+    "remarks": "Reconciliation Hub automation payment",
+    "draftReference": "X",
+    "toastTitle": "Invoice marked as paid",
+    "toastMessage": "Invoice #{invoiceNumber} marked as paid.",
+    "paidStatus": "paid",
+    "draftAmount": "5.00",
+    "negativeAmount": "-6",
+    "negativeShown": "-$6.00",
+    "nonNumericAmount": "abc",
+    "pastPaymentDay": 15,
+    "calendarPrevious": "previous"
+  },
+  "seed": {
+    "propertyName": "Test property8 for Reconcile flow",
+    "projectName": "PMS_Project_for_Reconcile_Test",
+    "jobName": "Job for automation PMS Reconcile",
+    "jobTypeLabel": "Capex",
+    "financialType": "PO",
+    "vendor": "sumit corp",
+    "invoiceNumber": "Invoice #40497",
+    "invoiceTitle": "PMS test 002",
+    "invoiceDateIso": "2026-12-01",
+    "pmsPropertyId": "PMS001",
+    "routes": {
+      "property": "/properties/details",
+      "propertyIdParam": "propertyId",
+      "project": "/projects/",
+      "job": "/jobs/",
+      "invoiceSegment": "/invoices/"
+    },
+    "invoicePage": {
+      "heading": "Invoice Details",
+      "numberField": "Enter invoice number",
+      "titlePlaceholder": "Enter title"
+    },
+    "amount": 6,
+    "display": {
+      "amount": "$6",
+      "invoiceDate": "12/01/2026",
+      "empty": "—"
+    },
+    "csv": {
+      "amount": "6",
+      "empty": ""
+    }
+  },
+  "newInvoice": {
+    "amount": 6,
+    "titlePrefix": "RH_auto_",
+    "jobInvoiceTab": "Invoice",
+    "createInvoice": "Create Invoice",
+    "invoiceAmountColumn": "Invoice Amount",
+    "invoiceDatePlaceholder": "Select invoice date",
+    "titlePlaceholder": "Enter title",
+    "confirmInvoice": "Confirm Invoice",
+    "confirmDialogTitle": "Confirm Invoice",
+    "confirmDialogMessage": "Are you sure you want to approve this invoice?",
+    "confirmButton": "Confirm",
+    "approvals": {
+      "path": "/approvals",
+      "searchPlaceholder": "Search...",
+      "viewDetails": "View Details",
+      "drawerTitle": "Approval Details",
+      "approveOnBehalf": "Approve on Behalf",
+      "approvePathSuffix": "/approve",
+      "approvePathPrefix": "/api/approvals/",
+      "maxSteps": 4
+    },
+    "pendingStatus": "Pending Approval",
+    "approvedStatus": "Approved"
+  },
+  "roles": {
+    "approverSession": "OtherSessionState.json",
+    "vendorSession": "vendorsession.json",
+    "vendorLandingPath": "/bids-and-contracts"
+  },
+  "timeouts": {
+    "ui": 60000,
+    "slow": 120000
+  }
+}

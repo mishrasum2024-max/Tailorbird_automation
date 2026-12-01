@@ -80,6 +80,22 @@ async function ensureInvitedBidForVendor(browser) {
         await bidPage.navigateToBidsPage();
         await bidPage.openCreateBidModal();
         const bidName = `Auto_Invited_${Date.now()}`;
+        // Added 2026-11-25 (insert-only). TC31 headed run: the first setup attempt submitted Create Bid,
+        // waitForBidDetailPage() timed out after 30s, and the bid was never created (MCP: not in the
+        // Bids list). MCP replay (3/3) shows the submit always sends POST /api/bird-table/rows within
+        // ~0.1s, so the request itself was slow; closing the context after the 30s failure cancelled
+        // it (same endpoint took 39.7s for project creation — approvalE2EPage.js). Wait for the create
+        // response (up to 150s) and then the redirect (up to 80s) before the existing 30s check.
+        const createStarted = Date.now();
+        const createResponse = adminPage
+            .waitForResponse(
+                (res) =>
+                    res.request().method() === 'POST' &&
+                    new URL(res.url()).pathname === '/api/bird-table/rows' &&
+                    (res.request().postData() || '').includes(bidName),
+                { timeout: 150000 }
+            )
+            .catch(() => null);
         await bidPage.fillAndSubmitCreateBidForm({
             bidName,
             property: STABLE_PROPERTY,
@@ -88,6 +104,16 @@ async function ensureInvitedBidForVendor(browser) {
             priceBy: 'Lump Sum: by Scope',
             bidDueDate: '2026-12-31',
         });
+        // Added 2026-11-25 (insert-only): see the comment above createResponse.
+        const created = await createResponse;
+        if (!created) {
+            throw new Error(`ensureInvitedBidForVendor: Create Bid for "${bidName}" sent no create request (or no response within 150s).`);
+        }
+        Logger.info(`ensureInvitedBidForVendor: Create Bid "${bidName}" → POST ${created.status()} after ${Math.round((Date.now() - createStarted) / 1000)}s`);
+        if (created.status() >= 300) {
+            throw new Error(`ensureInvitedBidForVendor: Create Bid for "${bidName}" failed — POST /api/bird-table/rows ${created.status()}`);
+        }
+        await adminPage.waitForURL(/\/bids\/\d+/, { timeout: 80000 }).catch(() => {});
         await bidPage.waitForBidDetailPage();
         await bidPage.navigateToBidBookTab();
         await bidPage.assertBidBookTabElements();
