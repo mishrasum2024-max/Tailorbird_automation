@@ -264,6 +264,45 @@ class VendorListingPage {
    * more than the export's own row count — see the row-virtualization note below).
    * @param {'bids'|'contracts'|'invoices'|'changeOrders'} pageKey
    */
+  /**
+   * Added 2026-12-02 (insert-only). TC457 failed in CI on Bids: "👋 I'm Piper" not visible although
+   * "Bids Assistance" was. MCP-verified live (vendorsession.json, headed, sampled every 150ms after
+   * clicking Bids): ~0.7s the panel shows the DEFAULT subtitle "Bids Assistance" with no greeting
+   * (transient), ~1.4s greeting + saved conversation title, ~3.0s only the saved conversation.
+   * The fresh-vs-history branch below used a one-shot isVisible(), so a slow runner could sample the
+   * transient default, pick the fresh branch, then wait for a greeting that was already replaced.
+   * Wait until the panel leaves that transient (subtitle shown without greeting) and stays unchanged
+   * for 2.5s (max 45s, never throws), so the existing branch logic decides on the settled state.
+   */
+  async waitForPiperPanelToSettle(cfg) {
+    const readState = () =>
+      this.page
+        .evaluate(subtitle => {
+          const main = document.querySelector("main");
+          const text = main ? main.innerText : "";
+          return {
+            transient: text.includes(subtitle) && !text.includes("👋 I'm Piper"),
+            head: text.slice(0, 600),
+          };
+        }, cfg.piperAssistance)
+        .catch(() => ({ transient: true, head: "" }));
+    const deadline = Date.now() + 45000;
+    let previous = null;
+    let stableSince = 0;
+    while (Date.now() < deadline) {
+      const state = await readState();
+      if (state.transient || !previous || state.head !== previous) {
+        previous = state.head;
+        stableSince = Date.now();
+      } else if (Date.now() - stableSince >= 2500) {
+        Logger.info(`VendorListingPage: Piper panel settled on ${cfg.navLabel}`);
+        return;
+      }
+      await this.page.waitForTimeout(250);
+    }
+    Logger.info(`VendorListingPage: Piper panel still changing on ${cfg.navLabel} after 45s — asserting current state`);
+  }
+
   async assertListingPageFullyVisible(pageKey) {
     const cfg = LISTING_PAGES[pageKey];
     Logger.step(`VendorListingPage: asserting ${cfg.navLabel} page content...`);
@@ -287,6 +326,7 @@ class VendorListingPage {
     const piperGreeting = healingLocator(
       piperGreetingStrategies(this.page)
     ).first();
+    await this.waitForPiperPanelToSettle(cfg);
     const freshStateVisible = await piperAssistance
       .isVisible()
       .catch(() => false);

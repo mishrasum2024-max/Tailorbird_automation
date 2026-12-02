@@ -193,6 +193,8 @@ function main() {
       existing: byVerdict("existing").length,
       notImplemented: byVerdict("not_implemented").length,
       blocked: byVerdict("blocked").length,
+      // Cases this run left automated and passing (pre-existing tests excluded).
+      fixed: byVerdict("passing").length,
     },
     cases,
     resolvedBlockers,

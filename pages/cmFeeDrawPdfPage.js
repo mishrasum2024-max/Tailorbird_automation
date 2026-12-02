@@ -67,6 +67,24 @@ exports.CMFeeDrawPdfPage = class CMFeeDrawPdfPage {
       name: "Create Invoice",
       exact: true,
     });
+    // Added 2026-12-02 (insert-only). TC436's 1st attempt (3-worker headed run): the click below timed
+    // out after 55s with "Create Invoice" rendered but disabled (failure snapshot). Same root cause as
+    // TC377 (pages/drawReportingPage.js): the button only enables after /api/authorization/check answers,
+    // which took 5–16s per call on slow beta (invoice grid/view-config calls 16–22s). MCP-verified live:
+    // under normal load it is enabled ~1.3s after opening the Invoice tab. Wait up to 80s for it to be
+    // enabled, reload + reopen the Invoice tab once if not; the original assertion and click are unchanged.
+    const createInvoiceEnabled = () =>
+      expect(createInvoiceButton)
+        .toBeEnabled({ timeout: 80000 })
+        .then(() => true)
+        .catch(() => false);
+    if (!(await createInvoiceEnabled())) {
+      Logger.info(`Create Invoice still disabled on job ${jobId} after 80s — reloading the Invoice tab once`);
+      await this.page.reload({ waitUntil: "load" }).catch(() => {});
+      await invoiceTab.waitFor({ state: "visible", timeout: 60000 }).catch(() => {});
+      await invoiceTab.click().catch(() => {});
+      await createInvoiceEnabled();
+    }
     await expect(
       createInvoiceButton,
       "Create Invoice button must be visible"

@@ -63,6 +63,9 @@ const RECORD_EXCLUDE_PREFIXES = [
   "data/generated-testcases-artifact/",
   "data/session-bundle-artifact/",
   "data/resume-bundle-artifact/",
+  // Ticket media (process-approved-ticket.js) is re-downloaded on every run;
+  // videos can be hundreds of MB, so never pack it into the resume bundle.
+  "data/ticket-media/",
 ];
 
 const SESSION_FILES = [

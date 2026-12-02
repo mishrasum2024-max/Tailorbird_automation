@@ -2,6 +2,7 @@
   "viewName": "Table View",
   "expectedHeaders": [
     "Name",
+    "PMS Property ID",
     "Address",
     "City",
     "State",

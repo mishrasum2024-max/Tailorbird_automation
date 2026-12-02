@@ -86,11 +86,15 @@ function main() {
       return;
     }
 
+    // "playwright-mcp" is the binary of @playwright/mcp, installed once
+    // (pinned) by the workflow before this runs. Never "npx -y
+    // @playwright/mcp@latest" here: Claude starts all servers at once,
+    // and parallel npx installs into one empty npx cache corrupt each
+    // other (ENOTEMPTY / MODULE_NOT_FOUND) -> every server dies with
+    // CONNECTION_CLOSED (FEAT-1377 run 46860968746, reproduced locally).
     mcpServers[entry.server] = {
-      command: "npx",
+      command: "playwright-mcp",
       args: [
-        "-y",
-        "@playwright/mcp@latest",
         "--headless",
         "--isolated",
         ...(exists ? ["--storage-state", entry.file] : []),

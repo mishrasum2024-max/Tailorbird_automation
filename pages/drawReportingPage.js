@@ -97,7 +97,15 @@ exports.DrawReportingJob = class DrawReportingJob {
     ).toBeVisible({ timeout: 90000 });
     await option.click();
     await this.page.waitForTimeout(4000);
+    // Added 2026-12-02 (insert-only). TC608 (4-worker headed run) hung 9 min on the networkidle wait just below
+    // until its 600s budget ran out. Trace: in that window the page sent 186 requests — the app's realtime channel
+    // (/comet/…/recv long-poll, 78×) plus refetches of bird-table/overview/category-budget (85×) triggered by the
+    // other workers' writes in the same org — so "networkidle" was never reached. The wait has no own timeout and
+    // the config sets no navigationTimeout (Playwright default 0 = unlimited). MCP-verified: on a quiet run the page
+    // reaches networkidle in ~2.8s. Bound it to 60s (its .catch() then continues), and restore the default (0) after.
+    this.page.setDefaultNavigationTimeout(60000);
     await this.page.waitForLoadState("networkidle").catch(() => {});
+    this.page.setDefaultNavigationTimeout(0); // Added 2026-12-02 (insert-only): restore Playwright's default (no navigationTimeout in config)
     this.currentPropertyName = propertyName;
     Logger.success(`Selected property "${propertyName}" in Draw Reporting`);
   }
@@ -629,7 +637,63 @@ exports.DrawReportingJob = class DrawReportingJob {
     await draw.createDrawModalHeading.click();
     await this.page.waitForTimeout(300);
 
+    // Added 2026-12-02 (insert-only). TC438 failed: no "Draw created" toast. Trace: POST /api/bird-table/rows
+    // answered 400 {"error":"Failed query: select \"role\" from \"organization_membership\" ..."} — a transient
+    // backend DB failure (the grid GET also 400'd at the same moment → "Error Loading Data"); the modal showed
+    // "Failed to create draw row" and stayed open. MCP-verified (POST intercepted with a 400, nothing reached
+    // the server): the error renders, Create Draw stays enabled, and a 2nd click re-sends the POST. A 4xx/5xx
+    // creates no row, so re-submit only on a failed response (max 3, 5s apart); the original toast checks
+    // below are unchanged.
+    const isDrawCreatePost = r =>
+      r.url().includes("/api/bird-table/rows") && r.request().method() === "POST";
+    const firstDrawCreateResponse = this.page
+      .waitForResponse(isDrawCreatePost, { timeout: 80000 })
+      .catch(() => null);
     await draw.createDrawModalSubmitBtn.click();
+    let drawCreateResponse = await firstDrawCreateResponse;
+    for (let attempt = 1; attempt <= 3 && drawCreateResponse && drawCreateResponse.status() >= 400; attempt++) {
+      const errorBody = (await drawCreateResponse.text().catch(() => "")).slice(0, 200);
+      Logger.info(
+        `Create Draw POST answered ${drawCreateResponse.status()} (${errorBody}) — re-submitting "${drawName}" (attempt ${attempt}/3)`
+      );
+      await this.page.waitForTimeout(5000);
+      [drawCreateResponse] = await Promise.all([
+        this.page.waitForResponse(isDrawCreatePost, { timeout: 80000 }).catch(() => null),
+        draw.createDrawModalSubmitBtn.click(),
+      ]);
+    }
+    if (drawCreateResponse) Logger.info(`Create Draw POST answered ${drawCreateResponse.status()}`);
+
+    // Added 2026-12-02 (insert-only). TC380 and TC438 (3-worker headed run) failed right here: the draw WAS
+    // created (POST 200, editor opened) and the toast TITLE read passed, but the toast MESSAGE read below timed
+    // out (55s). MCP-verified live (Test Property 6, probe drafts discarded afterwards): the "Draw created"
+    // toast is on screen only ~4.2s (0.7s → 5.0s after Create); while the mouse is over it, it stays (12s
+    // sampled), closing ~4.5s after the mouse leaves. Under load the two separate reads can straddle that
+    // window. Hover the toast as soon as it shows so both unchanged reads below see it; released after them.
+    const drawCreatedToastShown = await draw.drawCreatedToastTitle
+      .waitFor({ state: "visible", timeout: 80000 })
+      .then(() => true)
+      .catch(() => false);
+    // Added 2026-12-02 (insert-only). The hover just below proved unreliable: traces of the 5th headed run show
+    // it timing out (3s) — "element is not stable" while the toast slides in, then "detached" — so the toast
+    // closed and the message read below timed out (TC377). MCP-verified live on the same Mantine notification
+    // component (role="alert" .mantine-Notification-root): a DISPATCHED "mouseover" on the root pauses its
+    // auto-close with the mouse elsewhere (held 12s), and a dispatched "mouseout" releases it (closes ~4.4s
+    // later). dispatchEvent needs no visibility/stability wait, so the toast is held the instant it is seen.
+    const drawCreatedToastRoot = this.page
+      .getByRole("alert")
+      .filter({ has: draw.drawCreatedToastTitle })
+      .first();
+    const drawCreatedToastHeld = drawCreatedToastShown
+      ? await drawCreatedToastRoot
+          .dispatchEvent("mouseover", {}, { timeout: 60000 })
+          .then(() => true)
+          .catch(() => false)
+      : false;
+    Logger.info(`Draw-created toast ${drawCreatedToastShown ? "shown" : "not seen"}; auto-close ${drawCreatedToastHeld ? "paused" : "not paused"}`);
+    if (drawCreatedToastShown) {
+      await draw.drawCreatedToastTitle.hover({ timeout: 60000 }).catch(() => {});
+    }
 
     const toastTitle = (
       await draw.drawCreatedToastTitle.textContent({ timeout: 45000 })
@@ -643,6 +707,8 @@ exports.DrawReportingJob = class DrawReportingJob {
     expect(toastMessage, "Draw-created toast message must match").toBe(
       "Your new draw has been created successfully."
     );
+    await this.page.mouse.move(0, 0).catch(() => {}); // Added 2026-12-02 (insert-only): release the hovered toast
+    if (drawCreatedToastHeld) await drawCreatedToastRoot.dispatchEvent("mouseout", {}, { timeout: 60000 }).catch(() => {}); // Added 2026-12-02 (insert-only): resume its auto-close
 
     await expect(
       draw.drawEditorDialog,
@@ -1847,6 +1913,28 @@ exports.DrawReportingJob = class DrawReportingJob {
           name: "Create Invoice",
           exact: true,
         });
+        // Added 2026-12-02 (insert-only). TC377 failed on its 2nd back-to-back invoice: "Create Invoice"
+        // not visible within 45s, yet the failure screenshot shows it rendered (grid still empty). Trace: the
+        // beta API was slow under the 3-worker run — /api/bird-table?table_name=invoice 16s, table-view-config
+        // 19–20s, table-sections 22s, /api/authorization/check 5–16s — and the button only mounts/enables
+        // after those permission checks answer (TC436 saw it disabled for 55s). MCP-verified live on job 4330:
+        // under normal load it appears enabled ~1.3s after opening the Invoice tab. Wait up to 80s for it to
+        // be visible AND enabled, reload the Invoice tab once if not, then the original assertion runs.
+        const createInvoiceReady = () =>
+          expect(createInvoiceButton)
+            .toBeEnabled({ timeout: 80000 })
+            .then(() => true)
+            .catch(() => false);
+        if (!(await createInvoiceReady())) {
+          Logger.info(`Create Invoice not ready on job ${jobId} after 80s — reloading the Invoice tab once`);
+          await this.page.reload({ waitUntil: "load" }).catch(() => {});
+          await this.page.waitForTimeout(3000);
+          await this.page
+            .getByRole("tab", { name: "Invoice", exact: true })
+            .click()
+            .catch(() => {});
+          await createInvoiceReady();
+        }
         await expect(
           createInvoiceButton,
           "Create Invoice button must be visible"

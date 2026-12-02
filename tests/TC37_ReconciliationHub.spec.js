@@ -624,6 +624,20 @@ test.describe("Reconciliation Hub", () => {
       expect(reset.labels[ts.renameColumnKey], "FAIL: organization reset must clear the label").toBeNull();
       await rh.closeTableSettings();
       await rh.reloadHub();
+      // Added 2026-12-02 (insert-only). CI read "RH Job Type" back right after the reset although the reset PUT
+      // itself carried labels.job_type = null (asserted just above). MCP-verified live (same user, headed, same
+      // rename → Save → Reset to organization default → Save → reload sequence): the null PUT answers 200 and
+      // every GET /api/table-view-config over the next 20s returns columnLabels {} — no other test saves this
+      // label (this test's earlier Cancel step discards its rename and asserts zero PUTs). So the CI read was stale, not a lost reset.
+      // Wait (max 60s, never throws) for the read to catch up; the original assertion below is unchanged and
+      // still fails if the label genuinely persists.
+      await expect
+        .poll(async () => (await rh.getViewConfig()).columnLabels?.[ts.renameColumnKey], {
+          timeout: 60000,
+          intervals: [1000, 2000, 3000],
+        })
+        .toBeUndefined()
+        .catch(() => Logger.info("TC613: label still present after 60s — asserting current state"));
       expect((await rh.getViewConfig()).columnLabels[ts.renameColumnKey], "FAIL: label must be gone").toBeUndefined();
       Logger.success("Reset to organization default verified");
     });

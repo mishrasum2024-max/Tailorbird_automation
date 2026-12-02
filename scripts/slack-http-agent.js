@@ -1314,6 +1314,49 @@ app.view(
 // ==================================================
 // NOT-AUTOMATABLE LIST (ticket picker)
 // ==================================================
+// MISSED TICKETS (button on the ticket-picker message)
+//
+// Slack action_id: show_missed_tickets
+// Button value (scripts/ai-agent/send-ticket-approval.js): owner/repo
+//
+// Dispatches ai-missed-tickets.yml (read-only), which replies in this
+// message's thread with the tickets posted since MISSED_TICKETS_SINCE that
+// still have no automation PR. New action ID only; nothing else changes.
+// ==================================================
+
+app.action("show_missed_tickets", async ({ ack, body, client }) => {
+  await ack();
+
+  const parsedRepo = parseRepoFull(String(body.actions?.[0]?.value || ""));
+  const targetOwner = parsedRepo?.owner || LEGACY_GH_OWNER;
+  const targetRepo = parsedRepo?.repo || LEGACY_GH_REPO;
+  const channelId = body.channel?.id || "";
+  const threadTs = body.message?.ts || "";
+  const reply = text =>
+    client.chat.postMessage({
+      channel: channelId,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+      text,
+    });
+
+  console.log(`📋 Missed tickets requested by ${body.user?.id || "unknown"} for ${targetOwner}/${targetRepo}`);
+
+  try {
+    await dispatchGitHubWorkflow(targetOwner, targetRepo, "ai-missed-tickets.yml", {
+      reply_channel_id: channelId,
+      reply_thread_ts: threadTs,
+      requested_by: body.user?.id || "slack",
+    });
+    await reply(
+      `🔎 ${body.user?.id ? `<@${body.user.id}>` : "Someone"} asked for missed tickets — the list will appear in this thread in about a minute.`
+    );
+  } catch (error) {
+    console.error(`❌ Missed-tickets dispatch failed: ${error.message}`);
+    await reply(`❌ Could not start the missed-tickets check: ${error.message}`).catch(() => {});
+  }
+});
+
+// ==================================================
 //
 // "Hide from future runs" / "Undo" for tickets ->
 // ai-not-automatable.yml. Only new action IDs; no handler

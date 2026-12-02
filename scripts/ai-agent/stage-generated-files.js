@@ -75,6 +75,10 @@ const DATA_DIR_EXCLUDES = [
   // of a resumed run) — they ended up in agent PRs as noise.
   "data/repair-attempt-history.json",
   "data/resume-context.md",
+  // Ticket images/videos/attachments downloaded by process-approved-ticket.js
+  // and the coverage index built by build-coverage-index.js — inputs, not output.
+  "data/ticket-media/",
+  "data/coverage-index.md",
 ];
 
 function getRepoRoot() {

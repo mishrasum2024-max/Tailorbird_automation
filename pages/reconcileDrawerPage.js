@@ -65,6 +65,18 @@ class ReconcileDrawerPage {
     if (ReconcileDrawerPage.hasSession()) {
       const probe = await browser.newContext({ storageState: data.sessionFile });
       try {
+        // Added 2026-12-02 (insert-only). TC622 (3-worker headed run): this probe got a transient 400 (org null)
+        // — the same backend DB blip that 400'd POST /api/bird-table/rows in TC438 ("Failed query ...
+        // organization_membership") — so a still-valid session was treated as expired; the next worker's probe
+        // was valid again. Re-probe up to 4× (5s apart) while it answers ≥400 or fails, before the check below.
+        for (let probeAttempt = 1; probeAttempt <= 4; probeAttempt++) {
+          const early = await probe.request
+            .get(`${String(process.env.BASE_URL || "").replace(/\/+$/, "")}${data.api.currentOrganization}`)
+            .catch(() => null);
+          if (early && early.status() < 400) break;
+          Logger.info(`Session probe answered ${early ? early.status() : "no response"} — re-probing in 5s (${probeAttempt}/4)`);
+          await new Promise(resolve => setTimeout(resolve, 5000));
+        }
         const res = await probe.request.get(`${String(process.env.BASE_URL || "").replace(/\/+$/, "")}${data.api.currentOrganization}`);
         const name = res.status() === 200 ? (await res.json().catch(() => ({}))).name : null;
         if (name === data.organizationName) {
@@ -101,6 +113,27 @@ class ReconcileDrawerPage {
     const login = new LoginPage(this.page);
     Logger.info("Opening the login page for the reconciliation user");
     await this.page.goto(process.env.LOGIN_URL, { waitUntil: "load" });
+    // Added 2026-12-02 (insert-only). This context inherits TC38's test.use storageState, so when the session
+    // is in fact still valid (see the transient-probe note in ensureSession) LOGIN_URL never shows the form.
+    // MCP-verified live: with ReconciliationUserSessionState.json, LOGIN_URL → beta.tailorbird.com/ →
+    // /financials/capex as the reconciliation user, no email field (TC622 waited 90s on it). If we land in
+    // the app already signed into the expected organization, re-save that session and skip the form.
+    const landedInApp = await Promise.race([
+      login.emailInput.waitFor({ state: "visible", timeout: 60000 }).then(() => false),
+      this.page.waitForURL(url => url.pathname.startsWith(data.paths.dashboard), { timeout: 60000 }).then(() => true),
+    ]).catch(() => false);
+    if (landedInApp) {
+      const signedIn = await this.page.request
+        .get(`${this.baseUrl}${data.api.currentOrganization}`)
+        .then(r => (r.status() === 200 ? r.json() : {}))
+        .catch(() => ({}));
+      if (signedIn.name === data.organizationName) {
+        Logger.info(`LOGIN_URL redirected into the app already signed into "${signedIn.name}" — re-saving the session`);
+        await this.page.context().storageState({ path: data.sessionFile });
+        Logger.success(`Session saved to ${data.sessionFile}`);
+        return;
+      }
+    }
     await expect(login.emailInput, "FAIL: login email field must be visible").toBeVisible({ timeout: T.login });
     await login.emailInput.fill(email);
     Logger.info(`Email entered: ${maskEmail(email)}`);

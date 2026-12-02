@@ -64,6 +64,20 @@ function progressLine(ticketId) {
   return `Ticket progress: ${done}/${allIds.length} generated cases automated and passing`;
 }
 
+// One line on what changed in the AI agent itself (workflows, agent
+// scripts, skills, prompts) since the previous run — written by the
+// "Summarize agent changes" workflow step. Empty / NONE = no line.
+const IMPROVEMENT_FILE = path.join(__dirname, "..", "..", ".ai-run", "agent-improvement.txt");
+
+function agentImprovement() {
+  try {
+    const line = fs.readFileSync(IMPROVEMENT_FILE, "utf8").split("\n")[0].replace(/\s+/g, " ").trim();
+    return /^(none\.?|)$/i.test(line) ? "" : line.slice(0, 160);
+  } catch (error) {
+    return "";
+  }
+}
+
 function caseText(item) {
   const lines = [`${item.icon} *${item.id}* — ${item.label}`];
 
@@ -113,6 +127,8 @@ async function main() {
           .map(session => `${session.role} ${session.status === "valid" ? "✅" : `❌ ${session.status}`}`)
           .join(" · ")}`
       : "") +
+    (agentImprovement() ? `\n🧠 Agent improved: ${agentImprovement()}` : "") +
+    `\n🔧 Fixed cases: ${c.fixed ?? c.passing}` +
     (process.env.PR_URL ? `\nPR: ${process.env.PR_URL}` : "\nPR: not created") +
     (/^[0-9a-f]{40}$/.test(String(process.env.BATCH_COMMIT || "")) && process.env.GH_REPO_FULL
       ? ` · <${process.env.GITHUB_SERVER_URL || "https://github.com"}/${process.env.GH_REPO_FULL}/commit/${process.env.BATCH_COMMIT}|review only this batch>`

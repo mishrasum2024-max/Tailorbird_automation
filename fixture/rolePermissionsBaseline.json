@@ -67,6 +67,8 @@
       "component": "Other",
       "permissions": [
         { "name": "IT & IAM Setup", "description": "Allows users to open IT & IAM Setup for domain verification, SSO, and directory sync.", "type": "checkbox" }
+        , { "name": "Release units", "description": "Allows users to release units with scopes from a job's Units table.", "type": "checkbox" }
+        , { "name": "Update unit amenities", "description": "Allows users to send unit amenity changes for approval without releasing the unit, from a job's Units table or the Unit Tracker.", "type": "checkbox" }
       ]
     },
     {

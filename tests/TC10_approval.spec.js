@@ -1308,6 +1308,10 @@ test.describe("Approval Templates", () => {
 
   test("TC201 @approval @regression @positive : Verify cancelled template deletion keeps the template and confirmed deletion removes it", async () => {
     test.setTimeout(240000);
+    // Added 2026-12-02 (insert-only; overrides the line above). Trace of the 4-worker headed run: no error at
+    // any step — beforeEach 46s, creating the fresh property 2m10s (two /properties loads of ~20s each), template
+    // creation reached "Select approver" when 240s ran out. The flow needs more headroom on slow beta.
+    test.setTimeout(600000);
     const propertyName = await createNewPropertyRobust(page);
     await approvalJob.navigateToApprovalTab();
     await approvalJob.navigateToApprovalTemplatesTab();

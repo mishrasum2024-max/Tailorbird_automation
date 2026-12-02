@@ -116,7 +116,24 @@ class CMFeePage {
         await expect(loc.cmFeeSaveChangesButton).toBeEnabled();
         await loc.cmFeeSaveChangesButton.click();
         await expect(loc.cmFeeSuccessToast).toBeVisible({ timeout: 15000 });
+        // Added 2026-12-02 (insert-only). TC436 (4th headed run, TC28 suite setup) failed on the textContent()
+        // below after the toBeVisible() above passed — the failure snapshot shows an empty alert (toast gone).
+        // MCP-verified live on Test_property7_CM_Fee_Automation (20% → 21% → 20%, config restored): this
+        // "Success / property_draw_config updated successfully" toast is visible only ~4.2s; while hovered it
+        // stays (12s sampled) and closes ~4.3s after the mouse leaves. Hover it so the unchanged read sees it.
+        // Added 2026-12-02 (insert-only). The hover below timed out in the 5th headed run ("element is not stable"
+        // while the toast slid in, then "detached"). MCP-verified live on THIS toast (20% → 21% → 20%, config
+        // restored): a DISPATCHED "mouseover" on it pauses its auto-close with the mouse elsewhere (held 12s) and a
+        // dispatched "mouseout" releases it (closes ~4.4s later) — no stability wait, so it is held at once.
+        const cmFeeToastHeld = await loc.cmFeeSuccessToast
+            .dispatchEvent('mouseover', {}, { timeout: 60000 })
+            .then(() => true)
+            .catch(() => false);
+        Logger.info(`CM Fee success toast auto-close ${cmFeeToastHeld ? 'paused' : 'not paused'}`);
+        await loc.cmFeeSuccessToast.hover({ timeout: 60000 }).catch(() => {});
         const toastText = (await loc.cmFeeSuccessToast.textContent()).trim();
+        await this.page.mouse.move(0, 0).catch(() => {}); // Added 2026-12-02 (insert-only): release the toast
+        if (cmFeeToastHeld) await loc.cmFeeSuccessToast.dispatchEvent('mouseout', {}, { timeout: 60000 }).catch(() => {}); // Added 2026-12-02 (insert-only): resume its auto-close
         Logger.success(`CM Fee Configuration saved — toast: "${toastText}"`);
         return toastText;
     }

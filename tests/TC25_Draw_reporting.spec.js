@@ -634,6 +634,11 @@ test.describe("Draw Reporting", () => {
 
   test("TC377 @drawReporting @regression : Verify Draw Reporting invoice inclusion/exclusion math and CM Fee line lock-in", async () => {
     test.setTimeout(300000);
+    // Added 2026-12-02 (insert-only; overrides the line above). Trace of the 4th headed run: the shared
+    // beforeEach's dashboard goto alone took 2m31s (hook 2m54s) on slow beta, so TC377 hit 300s one second
+    // after clicking Create Draw (the draw WAS created). Two invoice creations + draw + the recreate guard
+    // need more headroom when the site is slow.
+    test.setTimeout(900000);
 
     const propertyName = "Test Property 6_Draw reporting";
     const jobId = 4330;
@@ -662,6 +667,50 @@ test.describe("Draw Reporting", () => {
       delayMs: 2000,
       label: "INCEXC test — exclude all invoices in draft",
     });
+
+    // Added 2026-12-02 (insert-only). Headed re-run: TC377's draw editor listed only 1 invoice and
+    // "Invoice #40969" (its own invoice 1) was missing. MCP-verified live: #40969 had draw_id 3140 =
+    // "TC375_Draw_1796208166442" (Approved, $36) from ANOTHER run of this suite working the same shared
+    // property at the same time — its draw swallowed every eligible invoice, including ours. If either of
+    // our invoices is no longer offered in the editor, discard this draft, create a replacement $10
+    // invoice (updating the same invoice1/invoice2 objects), recreate the draw and re-exclude (max 2×).
+    // Everything below — the inclusion/exclusion math and CM Fee assertions — is unchanged.
+    const tc377Locators = drawReportingLocators(page);
+    for (let tc377Attempt = 1; tc377Attempt <= 2; tc377Attempt++) {
+      const missingInvoices = [];
+      for (const inv of [invoice1, invoice2]) {
+        const offered = await tc377Locators
+          .invoiceRowCheckboxByLabel(inv.invoiceNumberLabel)
+          .waitFor({ state: "visible", timeout: 60000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!offered) missingInvoices.push(inv);
+      }
+      if (!missingInvoices.length) break;
+      Logger.info(
+        `TC377: ${missingInvoices.map(i => i.invoiceNumberLabel).join(", ")} no longer offered (taken by another draw) — recreating (attempt ${tc377Attempt}/2)`
+      );
+      await drawReportingJob.discardDraw();
+      for (const inv of missingInvoices) {
+        Object.assign(
+          inv,
+          await drawReportingJob.createPendingInvoiceForJobOnProperty(
+            jobId,
+            `INCEXC_InvoiceRetry${tc377Attempt}_${Date.now()}`
+          )
+        );
+      }
+      await drawReportingJob.navigateToDrawReporting();
+      await drawReportingJob.selectPropertyByName(propertyName);
+      await drawReportingJob.assertSelectedPropertyIs(propertyName);
+      await drawReportingJob.createDraw(drawName, "07/01/2026", "07/22/2026");
+      await drawReportingJob.verifyDrawEditorNameAndStatus(drawName);
+      await retryOperation(() => drawReportingJob.excludeAllInvoicesInDraft(), {
+        attempts: 3,
+        delayMs: 2000,
+        label: "INCEXC test — exclude all invoices in draft (after recreate)",
+      });
+    }
 
     await drawReportingJob.includeInvoiceInDraw(invoice1.invoiceNumberLabel);
     const cmFee1 = await drawReportingJob.readCmFeeInvoiceAmount();
@@ -713,6 +762,7 @@ test.describe("Draw Reporting", () => {
     browser,
   }) => {
     test.setTimeout(300000);
+    test.setTimeout(900000); // Added 2026-12-02 (insert-only; overrides the line above): slow-beta headroom — the shared beforeEach dashboard load alone took 2m31s in the 4th headed run
 
     const propertyName = "Test Property 6_Draw reporting";
     const jobId = 4330;
@@ -756,6 +806,7 @@ test.describe("Draw Reporting", () => {
     browser,
   }) => {
     test.setTimeout(600000);
+    test.setTimeout(900000); // Added 2026-12-02 (insert-only; overrides the line above): slow-beta headroom — the shared beforeEach dashboard load alone took 2m31s in the 4th headed run
 
     const propertyName = "Test Property 6_Draw reporting";
     const jobId = 4330;
@@ -826,6 +877,7 @@ test.describe("Draw Reporting", () => {
     browser,
   }) => {
     test.setTimeout(400000);
+    test.setTimeout(900000); // Added 2026-12-02 (insert-only; overrides the line above): slow-beta headroom — the shared beforeEach dashboard load alone took 2m31s in the 4th headed run
 
     const propertyName = "Test Property 6_Draw reporting";
     const propertyId = 8659; // "Test Property 6_Draw reporting" — same property TC373/374/375 already use
@@ -880,6 +932,7 @@ test.describe("Draw Reporting", () => {
     browser,
   }) => {
     test.setTimeout(400000);
+    test.setTimeout(900000); // Added 2026-12-02 (insert-only; overrides the line above): slow-beta headroom — the shared beforeEach dashboard load alone took 2m31s in the 4th headed run
 
     const propertyName = "Test Property 6_Draw reporting";
     const jobId = 4330;
@@ -922,6 +975,7 @@ test.describe("Draw Reporting", () => {
   });
   test("TC544 @drawReporting @regression BUG-1528-TC01 : Historical draw (Draw 22, Aug 1-31) deleted for Bayant Green Apartments — restore draw + draft draw", async () => {
     test.setTimeout(200000);
+    test.setTimeout(900000); // Added 2026-12-02 (insert-only; overrides the line above): slow-beta headroom — the shared beforeEach dashboard load alone took 2m31s in the 4th headed run
 
     const propertyName = "Test Property 6_Draw reporting";
     await drawReportingJob.navigateToDrawReporting();

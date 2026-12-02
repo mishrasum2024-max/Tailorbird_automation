@@ -282,6 +282,29 @@ async function main() {
     );
 
     // -----------------------------------------
+    // 4c. "Show missed tickets" button — its own block, independent of
+    //     the selection above (scripts/ai-agent/report-missed-tickets.js
+    //     via ai-missed-tickets.yml; listener action show_missed_tickets)
+    // -----------------------------------------
+
+    blocks.push({
+      type: "actions",
+      block_id: "missed_tickets_action",
+      elements: [
+        {
+          type: "button",
+          text: {
+            type: "plain_text",
+            text: "📋 Show missed tickets",
+            emoji: true,
+          },
+          action_id: "show_missed_tickets",
+          ...(GH_REPO_FULL ? { value: GH_REPO_FULL } : {}),
+        },
+      ],
+    });
+
+    // -----------------------------------------
     // 5. Send Slack approval message
     // -----------------------------------------
 

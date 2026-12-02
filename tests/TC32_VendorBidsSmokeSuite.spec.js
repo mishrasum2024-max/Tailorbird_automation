@@ -65,6 +65,20 @@ test.describe("Vendor Bids — requested smoke suite", () => {
     const viewDetailsButtons = healingLocator(
       viewDetailsButtonsStrategies(page)
     );
+    // Added 2026-12-02 (insert-only). CI read count 0 right after the grid frame became visible.
+    // MCP-verified live (vendorsession.json, headed, 3 runs sampled every 100ms after clicking Bids):
+    // the treegrid turns visible at 3.2s / 3.8s / 13.2s, but its "View Details" row buttons render
+    // only 0.7–1.4s later (0 → 2 → 3). Wait for the rows (max 60s, never throws) so the one-shot
+    // count below reads the loaded grid; the original assertion and its message are unchanged.
+    await expect
+      .poll(() => viewDetailsButtons.count().catch(() => 0), {
+        timeout: 60000,
+        intervals: [500, 1000, 2000],
+      })
+      .toBeGreaterThan(0)
+      .catch(() =>
+        Logger.info("TC476: no View Details rows rendered within 60s — asserting current count")
+      );
     const count = await viewDetailsButtons.count();
     expect(
       count,

@@ -92,9 +92,44 @@ class DrawReportingCalcPage {
   }
 
   async apiRows(query) {
+    if (/^table_name=invoice&property_id=\d+$/.test(query)) return this.propertyInvoiceRows(query.split("=").pop());
     const res = await this.page.request.get(`${process.env.BASE_URL}/api/bird-table?${query}`);
     expect(res.status(), `FAIL: GET /api/bird-table?${query} must answer 200`).toBe(200);
     return (await res.json()).rows || [];
+  }
+
+  /**
+   * Added 2026-12-02 (insert-only). MCP-verified on Test Property 6_Draw reporting (propertyId 8659):
+   * GET /api/bird-table?table_name=invoice ignores property_id (and propertyId / filters / limit / page)
+   * and returns the same partial list of 19 invoices from other properties, so the "Pending Invoices"
+   * recompute was always $0 while the tile showed $120–$150 (TC608 failed 5 min on the toPass loop).
+   * "&jobId=<job>" returns every invoice of that job (with draw_id, without job_id/property_id), and
+   * merging the jobs of the property (4330 capex, 5791 non-contract, 7093 CM fee) gave 15 Approved
+   * not-in-a-draw invoices = $150.00 = the tile = /api/draw-reporting/overview pendingInvoices.
+   * Same pattern as capexNonContractVendorPage._rows and TC28 TC439.
+   */
+  async propertyInvoiceRows(pid) {
+    const getRows = async url => {
+      const res = await this.page.request.get(`${process.env.BASE_URL}${url}`, { timeout: 80000 });
+      expect(res.status(), `FAIL: GET ${url} must answer 200`).toBe(200);
+      const j = await res.json();
+      return Array.isArray(j) ? j : j.rows || j.data || [];
+    };
+    const merged = new Map(
+      (await getRows(`/api/bird-table?table_name=invoice&property_id=${pid}`))
+        .filter(r => String(r.property_id) === String(pid))
+        .map(r => [Number(r.id), r])
+    );
+    const jobs = (await getRows("/api/bird-table?table_name=job")).filter(j => String(j.property_id) === String(pid));
+    expect(jobs.length, `FAIL: property ${pid} must have at least one job to read its invoices from`).toBeGreaterThan(0);
+    for (const job of jobs) {
+      for (const r of await getRows(`/api/bird-table?table_name=invoice&jobId=${job.id}`)) {
+        merged.set(Number(r.id), { property_id: job.property_id, job_id: job.id, ...merged.get(Number(r.id)), ...r });
+      }
+    }
+    const rows = [...merged.values()];
+    Logger.info(`[TC608] Invoices of property ${pid}: ${rows.length} read job-scoped from ${jobs.length} job(s) (${jobs.map(j => j.id).join(", ")})`);
+    return rows;
   }
 
   /** One consistent read of every source on the page (Overview → Historical Draws → APIs). */

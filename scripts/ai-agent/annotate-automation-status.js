@@ -188,8 +188,13 @@ function main() {
   console.log(`Tagged ${tagged} of ${tickets.length} ticket(s).`);
 }
 
-try {
-  main();
-} catch (error) {
-  console.warn(`Automation-status check failed (${error.message}); tickets are posted without tags.`);
+// Reused by report-missed-tickets.js ("Missed tickets" button).
+module.exports = { statusFor };
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    console.warn(`Automation-status check failed (${error.message}); tickets are posted without tags.`);
+  }
 }

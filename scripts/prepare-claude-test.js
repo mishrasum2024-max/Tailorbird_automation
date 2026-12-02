@@ -139,12 +139,20 @@ function formatTestCase(testCase, index) {
   return `
 ### ${index + 1}. ${testCase.id} - ${testCase.title}
 
-**Type:** ${testCase.type || "N/A"}
+**Type:** ${testCase.type || "N/A"}${testCase.subtype ? ` / ${testCase.subtype}` : ""}
 
 **Priority:** ${testCase.priority || "N/A"}
 
+**Role:** ${testCase.role || "N/A"}
+
+**Source in ticket:** ${Array.isArray(testCase.source) ? testCase.source.join(", ") : testCase.source || "N/A"}
+
+**Coverage:** ${testCase.coverage || "N/A"}
+
 **Preconditions:**
-${testCase.preconditions || "N/A"}
+${Array.isArray(testCase.preconditions)
+    ? testCase.preconditions.map(item => `- ${item}`).join("\n") || "N/A"
+    : testCase.preconditions || "N/A"}
 
 **Steps:**
 ${steps || "N/A"}
@@ -293,14 +301,22 @@ ${readMemoryDigest()}
 ${investigationNotesText ? `\n${investigationNotesText}---\n` : ""}
 # BEFORE WRITING TESTS
 
-Before writing any code, read and follow:
+Before writing any code, read and follow, in this order:
 
-\`.claude/skills/tailorbird-playwright/SKILL.md\`
+1. \`.claude/skills/tailorbird-site-flows/SKILL.md\` — roles and
+   sessions, data chains, permanent seeds, what is blocked, MCP rules.
+2. \`.claude/skills/tailorbird-playwright/SKILL.md\` — the source of
+   truth for this repository's framework patterns (pages/, locators/,
+   utils/, fixture/, data/, tests/), including rules 26-29 (look
+   before writing a locator, no silent \`.first()\`, assert business
+   outcomes, independent E2E data).
+3. \`.claude/skills/coverage-gap-analysis/SKILL.md\` §7 — which
+   existing spec each case belongs in.
 
-That skill is the source of truth for this repository's Playwright
-framework patterns (pages/, locators/, utils/, fixture/, data/,
-tests/). Everything below is the ticket-specific task; the skill
-governs HOW to implement it.
+The NOTION TICKET CONTENT above is the whole ticket (properties, body,
+comments, media list). Images, PDFs and video frames it lists are in
+\`data/ticket-media/\` — open the ones a selected case refers to (its
+"Source in ticket") with the Read tool.
 
 Inspect the existing repository carefully.
 
@@ -308,7 +324,8 @@ You MUST:
 
 1. Inspect the existing tests.
 2. Search for related functionality.
-3. Search for existing Invoice / Retainage tests.
+3. Search tests/ for existing tests of this feature area (spec names
+   per component are in the coverage-gap-analysis skill §2).
 4. Identify existing login/session helpers.
 5. Identify existing fixtures.
 6. Identify existing test data.
@@ -337,21 +354,20 @@ Follow this order strictly:
    area/component matches a recorded entry, start from that known-good
    pattern instead of exploring blind — it can save you a large number
    of MCP browser turns.
-1. Do the MINIMUM exploration needed to understand the target UI
-   (check authentication state, locate the feature, identify the
-   relevant existing patterns). Do not exhaustively map every element
-   on the page before writing anything.
-2. Write the locator(s), page-object method(s), and spec file EARLY —
-   as soon as you have enough information to make a reasonable
-   best-effort attempt, not after you have verified every detail.
-3. Only after the file exists, use remaining turns to verify and
-   refine it (run the test, fix failures, tighten locators).
-4. If you are running low on turns and the implementation is not yet
-   perfect, a committed best-effort file with a clear, honest note in
-   the final report about what remains unverified is FAR better than
-   no file at all. Do not let the pursuit of a fully-verified,
-   multi-locator-hardened implementation cause you to run out of turns
-   with nothing written.
+1. Work case by case. For each case, look at ONLY the elements that
+   case needs in the live app (MCP browser of the case's role,
+   starting at the dashboard and clicking through — no deep URLs).
+   Use the "Known Live-App Facts" above first; do not map whole pages.
+2. Build each new locator from what the MCP snapshot showed (role +
+   accessible name, test id, exact text) — never from a guess — then
+   write the page-object method and the test right away.
+3. Run the case (\`--retries=0\`), fix what fails, and move to the
+   next case. Never submit/confirm/pay/reconcile/delete in the MCP
+   browser while exploring; abort the write request with
+   \`page.route\` if you must click it to see the next screen.
+4. If you are running low on turns, commit what you have, with an
+   honest note in the final report saying which locators or steps are
+   unverified. A written, partly verified file beats no file at all.
 5. Never spend turns re-confirming something you have already
    confirmed. Move forward once you have enough information to act.
 
@@ -387,20 +403,28 @@ it exactly, with no exceptions:
   not inline in a page object or spec file.
 - For any element belonging to UI that has NOT been previously
   automated in this repo (i.e. no existing verified locator to reuse),
-  define it as a MULTI-LOCATOR: a primary locator combined with at
-  least one fallback locator using Playwright's .or() chaining, e.g.:
+  define it as a MULTI-LOCATOR with healingLocator() — 2-3 strategies
+  you SAW in the live page, all scoped to the element's container,
+  element-based methods first, e.g.:
 
-  Example (multi-locator with fallback):
+  // locators/xLocator.js
+  function xElementStrategies(page) {
+    const dialog = page.getByRole("dialog", { name: "Add Invoice" });
+    return {
+      saveButton: [
+        { name: "role", locator: dialog.getByRole("button", { name: "Save", exact: true }) },
+        { name: "testid", locator: dialog.getByTestId("save-invoice-button") },
+      ],
+    };
+  }
+  // pages/xPage.js
+  this.saveButton = healingLocator(xElementStrategies(this.page).saveButton);
 
-  const saveButton = (page) =>
-    page.getByRole("button", { name: "Save" })
-      .or(page.getByTestId("save-invoice-button"))
-      .or(page.locator("button:has-text('Save')"));
-
-  This is required specifically because you cannot fully verify new,
-  unautomated UI without a live authenticated pass — a multi-locator
-  gives the test a real chance of still finding the element if your
-  primary guess about the DOM is wrong.
+  .or() matches ANY strategy, so two strategies that find different
+  elements cause a strict-mode error: narrow the scope, do not paper
+  over it with .first()/.nth() (a new .first()/.nth() needs a comment
+  saying why the first match is the right one). No new XPath, no new
+  force: true.
 - Do not define the same logical locator twice in different files.
 
 ## 2. Page object layer — pages/*.js
@@ -438,9 +462,17 @@ Follow these rules strictly:
 - Follow the repository's existing coding style.
 - Reuse existing page objects, fixtures and helpers.
 - Use stable Playwright locators.
-- Do not use arbitrary hardcoded waits.
-- Do not use regex locators.
-- Use proper Playwright assertions.
+- Do not use arbitrary hardcoded waits; waits for slow beta loads get
+  a 60-80s ceiling (web-first waits, waitForReadyRecoveringErrors).
+- Regex only as a literal, anchored pattern for an accessible name
+  that contains dynamic text; everything else uses exact strings.
+- Use proper Playwright assertions: business outcomes (amounts,
+  statuses, persistence after reload, effect in the next module) and
+  the API response status of each action — not only visibility.
+- Amounts a test creates or types stay between $5 and $8.
+- Build a new E2E test's data inside the test / beforeAll with the
+  existing chain methods (site-flows skill §2) or use a permanent seed;
+  do not depend on another test's leftover data/*.json.
 - Do not modify unrelated files.
 - Do not change framework configuration unless absolutely necessary.
 - Keep tests maintainable.
@@ -463,6 +495,9 @@ Follow these rules strictly:
   - Test Property5_Reassigning_Automation
   - Test Property 6_Draw reporting
   - Test_property7_CM_Fee_Automation
+  - Test property8 for Reconcile flow
+  (Full seed list with jobs, invoices and what must never be done to
+  them: .claude/skills/tailorbird-site-flows/SKILL.md §4.)
 
 ---
 

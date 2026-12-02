@@ -18,6 +18,10 @@ function bidLocators(page) {
         // Grid column headers
         colBidName:           page.getByRole('columnheader', { name: 'Bid Name' }),
         colProperty:          page.getByRole('columnheader', { name: 'Property' }),
+        // Added 2026-12-02 (insert-only, overrides the line above — later key wins). MCP-verified: the Bids
+        // grid now also has a "PMS Property ID" column (Bid Name, Property, PMS Property ID, Status, ...),
+        // so the substring match above resolves to 2 headers (strict mode violation). Exact match = 1 header.
+        colProperty:          page.getByRole('columnheader', { name: 'Property', exact: true }),
         colStatus:            page.getByRole('columnheader', { name: 'Status' }).first(),
         colVendors:           page.getByRole('columnheader', { name: 'Vendors' }),
         colLinkedJob:         page.getByRole('columnheader', { name: 'Linked Job' }),
