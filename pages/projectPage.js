@@ -20,6 +20,14 @@ const {
   jobEstimatedBudgetInputStrategies,
   jobStartDateInputStrategies,
   jobEndDateInputStrategies,
+  jobModalTitleStrategies,
+  datesDropdownStrategies,
+  calendarHeaderLevelStrategies,
+  calendarDecadeRangeStrategies,
+  calendarNavControlStrategies,
+  calendarPickerControlStrategies,
+  calendarDayButtonStrategies,
+  addProjectModalScopedStrategies,
   jobBudgetCategoryInputStrategies,
   jobBudgetCategoryPickerTriggerStrategies,
   jobBudgetCategoryPickerSearchStrategies,
@@ -749,6 +757,9 @@ exports.ProjectPage = class ProjectPage {
       await this.startDateInput.fill(startDate);
       await this.endDateInput.fill(endDate);
       Logger.info(`Entered dates: ${startDate} → ${endDate}`);
+      // Added 2026-12-03 (insert-only): the typed YYYY-MM-DD above is cleared on blur since app
+      // commit dec0cb929 (dates are optional, so the project was silently saved without them).
+      await this.selectProjectStartEndDatesFromCalendar(startDate, endDate);
 
       await expect(this.addProjectBtn).toBeVisible();
       await this.addProjectBtn.click();
@@ -913,6 +924,9 @@ exports.ProjectPage = class ProjectPage {
       await this.startDateInput.fill(startDate);
       await this.endDateInput.fill(endDate);
       Logger.info(`Entered dates: ${startDate} → ${endDate}`);
+      // Added 2026-12-03 (insert-only): typed YYYY-MM-DD is cleared on blur since app commit
+      // dec0cb929 — pick the same dates from the calendar.
+      await this.selectProjectStartEndDatesFromCalendar(startDate, endDate);
     } catch (e) {
       Logger.step(`Error in fillDateField: ${e.message}`);
       throw e;
@@ -1276,6 +1290,15 @@ exports.ProjectPage = class ProjectPage {
     // Blur date inputs so the form validation state updates before submit.
     await endInput.press("Tab");
     Logger.info(`Entered dates: ${jobStartDate} → ${jobEndDate}`);
+    // Added 2026-12-03 (insert-only): since app commit dec0cb929 the typed YYYY-MM-DD above is
+    // cleared on blur (MM/DD/YYYY DateInput) and Create stays disabled — TC81 failure. Pick both
+    // dates from the calendar instead; this covers every fillJobForm() caller (TC81, TC13, TC28,
+    // Approvals E2E, Jobs & Projects E2E, Bid Award "Create New Job").
+    await this.selectJobStartEndDatesFromCalendar(
+      jobModal,
+      jobStartDate,
+      jobEndDate
+    );
 
     // Keep title assignment near the end because job-type/financial selections
     // can re-render this form and clear previously typed title.
@@ -1325,6 +1348,304 @@ exports.ProjectPage = class ProjectPage {
     const y = date.getFullYear();
     const d = String(date.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
+  }
+
+  // ── Added 2026-12-03 (insert-only): pick dates from the Mantine calendar ──────────────────
+  // Why: app commit dec0cb929 (2026-12-02) made the Add job Start/End Date a Mantine DateInput
+  // (MM/DD/YYYY, fixOnBlur); typed YYYY-MM-DD is cleared on blur and Create stays disabled
+  // (TC81 failure). Picking from the calendar does not depend on the typed format, so a future
+  // format change cannot break it again. Calendar structure: see the MCP-verified notes above
+  // calendarDayButtonStrategies() in locators/projectPageLocator.js.
+
+  /**
+   * Normalises a Date, "YYYY-MM-DD" (formatDate() output, a trailing time is ignored) or
+   * "MM/DD/YYYY" into { year, month (1-12), day } using local calendar fields — no UTC shift.
+   */
+  _toCalendarParts(value) {
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) {
+        throw new Error("selectDateFromCalendar: invalid Date object");
+      }
+      return {
+        year: value.getFullYear(),
+        month: value.getMonth() + 1,
+        day: value.getDate(),
+      };
+    }
+    const text = String(value ?? "").trim();
+    let parts = null;
+    const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T\s])/);
+    if (iso) parts = { year: +iso[1], month: +iso[2], day: +iso[3] };
+    const us = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!parts && us) parts = { year: +us[3], month: +us[1], day: +us[2] };
+    if (!parts) {
+      throw new Error(
+        `selectDateFromCalendar: unsupported date "${text}" — pass a Date, YYYY-MM-DD or MM/DD/YYYY`
+      );
+    }
+    const check = new Date(parts.year, parts.month - 1, parts.day);
+    if (
+      check.getFullYear() !== parts.year ||
+      check.getMonth() !== parts.month - 1 ||
+      check.getDate() !== parts.day
+    ) {
+      throw new Error(`selectDateFromCalendar: impossible date "${text}"`);
+    }
+    return parts;
+  }
+
+  /**
+   * Closes every open Mantine date popover. fill()/focus opens them and leaves them open (2 were
+   * open after filling both job dates — MCP-verified 2026-12-03); a real click on the modal
+   * title closes them all.
+   */
+  async closeOpenDatePickers(scope) {
+    const openPickers = healingLocator(datesDropdownStrategies(this.page));
+    if ((await openPickers.count()) === 0) return;
+    await healingLocator(jobModalTitleStrategies(scope)).click();
+    await expect(
+      openPickers,
+      "FAIL: open date pickers must close after clicking the modal title"
+    ).toHaveCount(0, { timeout: 10000 });
+  }
+
+  /** One pass: open this input's calendar, go decade → year → month and click the day. */
+  async _pickCalendarDateOnce(dateInput, { year, month, day }, scope, label) {
+    const MONTHS = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+    ];
+    const monthName = MONTHS[month - 1];
+    const dropdown = healingLocator(datesDropdownStrategies(this.page));
+
+    // 1. Start clean, then open only this input's calendar.
+    await this.closeOpenDatePickers(scope);
+    await dateInput.click();
+    await expect(
+      dropdown,
+      `FAIL: clicking ${label} must open exactly one calendar`
+    ).toHaveCount(1, { timeout: 10000 });
+
+    // 2. The popover has no aria link to its input — prove it is anchored to THIS input
+    //    (live: 4px right of the input's left edge, 12px below it; flips above when no room).
+    const inputBox = await dateInput.boundingBox();
+    const dropBox = await dropdown.boundingBox();
+    const dx = Math.abs(dropBox.x - inputBox.x);
+    const dy = Math.min(
+      Math.abs(dropBox.y - (inputBox.y + inputBox.height)),
+      Math.abs(dropBox.y + dropBox.height - inputBox.y)
+    );
+    expect(
+      dx <= 60 && dy <= 60,
+      `FAIL: the open calendar (x=${Math.round(dropBox.x)}, y=${Math.round(dropBox.y)}) is not anchored to ${label} (x=${Math.round(inputBox.x)}, y=${Math.round(inputBox.y)})`
+    ).toBe(true);
+
+    // 3. Climb to the decade level: month → year → decade (header level button each time).
+    const monthLevel = dropdown.locator("[data-month-level]");
+    const yearLevel = dropdown.locator("[data-year-level]");
+    const decadeLevel = dropdown.locator("[data-decade-level]");
+    const headerLevel = healingLocator(calendarHeaderLevelStrategies(dropdown));
+    if ((await monthLevel.count()) > 0) {
+      await headerLevel.click();
+      await expect(
+        yearLevel,
+        `FAIL: ${label} calendar must switch to the month list`
+      ).toBeVisible({ timeout: 5000 });
+    }
+    if ((await yearLevel.count()) > 0) {
+      await headerLevel.click();
+    }
+    await expect(
+      decadeLevel,
+      `FAIL: ${label} calendar must switch to the year list`
+    ).toBeVisible({ timeout: 5000 });
+
+    // 4. Page decades until the target year is listed ("2020 – 2029").
+    const range = healingLocator(calendarDecadeRangeStrategies(dropdown));
+    for (let i = 0; i < 30; i++) {
+      const rangeText = (await range.innerText()).trim();
+      const bounds = rangeText.match(/(\d{4})\D+(\d{4})/);
+      expect(
+        bounds,
+        `FAIL: ${label} calendar decade header "${rangeText}" must show a year range`
+      ).toBeTruthy();
+      if (year >= +bounds[1] && year <= +bounds[2]) break;
+      const direction = year < +bounds[1] ? "previous" : "next";
+      await healingLocator(
+        calendarNavControlStrategies(dropdown, "data-decade-level", direction)
+      ).click();
+      await expect(range).not.toHaveText(rangeText, { timeout: 5000 });
+    }
+
+    // 5. Year → month → day. A disabled target (min/max date) is a real failure, not flakiness.
+    const assertPickable = async (button, what) => {
+      const disabled =
+        (await button.isDisabled()) ||
+        (await button.getAttribute("data-disabled")) !== null;
+      if (disabled) {
+        const err = new Error(
+          `FAIL: ${label} calendar shows ${what} as disabled — the app does not allow this date`
+        );
+        err.noRetry = true;
+        throw err;
+      }
+    };
+    const yearButton = healingLocator(
+      calendarPickerControlStrategies(
+        dropdown,
+        "data-decade-level",
+        [String(year)]
+      )
+    );
+    await expect(
+      yearButton,
+      `FAIL: ${label} calendar must list year ${year}`
+    ).toBeVisible({ timeout: 5000 });
+    await assertPickable(yearButton, `year ${year}`);
+    await yearButton.click();
+    await expect(
+      yearLevel,
+      `FAIL: ${label} calendar must show the months of ${year}`
+    ).toBeVisible({ timeout: 5000 });
+
+    const monthButton = healingLocator(
+      calendarPickerControlStrategies(
+        dropdown,
+        "data-year-level",
+        [monthName.slice(0, 3), monthName]
+      )
+    );
+    await expect(
+      monthButton,
+      `FAIL: ${label} calendar must list ${monthName}`
+    ).toBeVisible({ timeout: 5000 });
+    await assertPickable(monthButton, `${monthName} ${year}`);
+    await monthButton.click();
+    await expect(
+      healingLocator(calendarHeaderLevelStrategies(dropdown)),
+      `FAIL: ${label} calendar must show ${monthName} ${year}`
+    ).toHaveText(`${monthName} ${year}`, {
+      timeout: 5000,
+    });
+
+    const dayButton = healingLocator(
+      calendarDayButtonStrategies(
+        dropdown,
+        `${day} ${monthName} ${year}`,
+        day
+      )
+    );
+    await expect(
+      dayButton,
+      `FAIL: ${label} calendar must show day ${day} of ${monthName} ${year}`
+    ).toBeVisible({ timeout: 5000 });
+    await assertPickable(dayButton, `${day} ${monthName} ${year}`);
+    await dayButton.click();
+
+    // 6. Picking a day closes the popover (MCP-verified).
+    await expect(
+      dropdown,
+      `FAIL: ${label} calendar must close after picking a day`
+    ).toHaveCount(0, { timeout: 10000 });
+  }
+
+  /**
+   * Selects `value` (Date | "YYYY-MM-DD" | "MM/DD/YYYY") in a Mantine DateInput by clicking the
+   * calendar — never by typing. Verifies the input then shows MM/DD/YYYY; retries the whole pick
+   * up to 3 times on a transient miss. Returns the shown value, or null when the input is
+   * disabled (e.g. Non Contract jobs lock both dates).
+   * @param {import('@playwright/test').Locator} dateInput
+   * @param {Date|string} value
+   * @param {{ scope: import('@playwright/test').Locator, label?: string }} options scope = the dialog
+   */
+  async selectDateFromCalendar(dateInput, value, { scope, label = "Date" } = {}) {
+    const parts = this._toCalendarParts(value);
+    const expected = `${String(parts.month).padStart(2, "0")}/${String(
+      parts.day
+    ).padStart(2, "0")}/${parts.year}`;
+    Logger.step(`Selecting ${label} ${expected} from the calendar...`);
+
+    await expect(
+      dateInput,
+      `FAIL: ${label} input must be visible`
+    ).toBeVisible({ timeout: 30000 });
+    if (await dateInput.isDisabled()) {
+      Logger.info(`${label} is disabled — nothing to pick`);
+      return null;
+    }
+
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await this._pickCalendarDateOnce(dateInput, parts, scope, label);
+        await expect(
+          dateInput,
+          `FAIL: ${label} must show ${expected} after picking it from the calendar`
+        ).toHaveValue(expected, { timeout: 5000 });
+        Logger.success(`${label} selected from the calendar: ${expected}`);
+        return expected;
+      } catch (error) {
+        lastError = error;
+        if (error.noRetry) break;
+        Logger.info(
+          `${label} calendar pick attempt ${attempt}/3 did not stick: ${String(
+            error.message
+          ).split("\n")[0]}`
+        );
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * Add job modal: picks Start Date and End Date from their calendars and re-checks both values
+   * (picking End must not disturb Start). Skips silently when the dates are locked (Non Contract).
+   */
+  async selectJobStartEndDatesFromCalendar(jobModal, startDate, endDate) {
+    const modal =
+      jobModal || healingLocator(addJobModalScopedStrategies(this.page));
+    const startInput = healingLocator(jobStartDateInputStrategies(modal));
+    const endInput = healingLocator(jobEndDateInputStrategies(modal));
+
+    const shownStart = await this.selectDateFromCalendar(startInput, startDate, {
+      scope: modal,
+      label: "Start Date",
+    });
+    const shownEnd = await this.selectDateFromCalendar(endInput, endDate, {
+      scope: modal,
+      label: "End Date",
+    });
+    if (shownStart) {
+      await expect(
+        startInput,
+        `FAIL: Start Date must still show ${shownStart} after End Date was picked`
+      ).toHaveValue(shownStart);
+    }
+    if (shownStart && shownEnd) {
+      Logger.success(
+        `Job dates selected from the calendar: ${shownStart} → ${shownEnd}`
+      );
+    }
+    return { startDate: shownStart, endDate: shownEnd };
+  }
+
+  /**
+   * Added 2026-12-03 (insert-only): Add project modal — same DateField as the job modal (same app
+   * commit dec0cb929), so the same calendar picking applies; only the dialog scope differs.
+   */
+  async selectProjectStartEndDatesFromCalendar(startDate, endDate) {
+    const projectModal = healingLocator(
+      addProjectModalScopedStrategies(this.page)
+    );
+    await expect(
+      projectModal,
+      'FAIL: "Add project" modal must be open to pick its dates'
+    ).toBeVisible({ timeout: 15000 });
+    return this.selectJobStartEndDatesFromCalendar(
+      projectModal,
+      startDate,
+      endDate
+    );
   }
 
   /**

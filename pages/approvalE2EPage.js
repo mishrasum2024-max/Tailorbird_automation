@@ -280,6 +280,12 @@ class ApprovalE2EPage {
     await projectPage.budgetInput.fill("500000");
     await projectPage.startDateInput.fill(await projectPage.getStartDate());
     await projectPage.endDateInput.fill(await projectPage.getEndDate());
+    // Added 2026-12-03 (insert-only): typed YYYY-MM-DD is cleared on blur since app commit
+    // dec0cb929 — pick the same dates from the calendar.
+    await projectPage.selectProjectStartEndDatesFromCalendar(
+      await projectPage.getStartDate(),
+      await projectPage.getEndDate()
+    );
     await expect(projectPage.addProjectBtn).toBeVisible();
     // Runs of 2026-11-19 (TC41/TC42 setup): the project-create request
     // (POST /api/bird-table/rows) took 39.7s on beta, longer than the old waits.

@@ -1613,6 +1613,16 @@ test.describe("Project and Jobs", () => {
       }
     }
 
+    // Added 2026-12-03 (insert-only): Contract jobs require Start/End Date, which this test never
+    // set — Create was blocked by the missing dates, not by the title. Pick both from the
+    // calendar so only the whitespace title is invalid.
+    {
+      const tc89Start = new Date();
+      const tc89End = new Date(tc89Start);
+      tc89End.setFullYear(tc89Start.getFullYear() + 1);
+      await projectPage.selectJobStartEndDatesFromCalendar(jobModal, tc89Start, tc89End);
+    }
+
     const urlBefore = page.url();
     await projectPage.submitBtn.click().catch(() => {});
     await page.waitForTimeout(3000);
@@ -1847,8 +1857,10 @@ test.describe("Project and Jobs", () => {
         .filter({ hasText: "Add job" })
         .last();
       const financialType = modal.getByPlaceholder("Select Contract or PO");
-      const startDate = modal.getByPlaceholder("YYYY-MM-DD").nth(0);
-      const endDate = modal.getByPlaceholder("YYYY-MM-DD").nth(1);
+      // Changed 2026-12-03: app commit dec0cb929 replaced the "YYYY-MM-DD" placeholder with
+      // "MM/DD/YYYY" (Mantine DateInput); find the fields by label so a format change can't break it.
+      const startDate = modal.getByRole("textbox", { name: "Start Date" });
+      const endDate = modal.getByRole("textbox", { name: "End Date" });
 
       await modal.getByLabel("Job Type").first().click();
       await page

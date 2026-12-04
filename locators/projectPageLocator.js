@@ -695,6 +695,168 @@ function jobEndDateInputStrategies(scope) {
   ];
 }
 
+// ── Added 2026-12-03 (insert-only): Mantine DateInput calendar picker ─────────────────────
+// App commit dec0cb929 (2026-12-02, "Let every date field accept a typed MM/DD/YYYY") turned
+// the Add job modal's Start/End Date from <input type="date"> (YYYY-MM-DD) into the shared
+// DateField (Mantine DateInput, valueFormat MM/DD/YYYY, fixOnBlur). Typed YYYY-MM-DD is now
+// rejected and cleared on blur, leaving Create disabled (TC81 failure 2026-12-03).
+// MCP-verified live 2026-12-03 on project 5828 (headed browser):
+// - The calendar is a portal popover `div[data-dates-dropdown="true"]` (outside the modal),
+//   with no aria link to its input; it opens bottom-start under its own input (dx=4, dy=12).
+// - fill() opens a dropdown by focus and leaves it open (2 were open after filling both
+//   dates); a real click on the modal title closes every open one.
+// - Levels: [data-month-level] → header button "December 2026" → [data-year-level]
+//   (header "2026", month buttons Jan…Dec with data-picker-control) → header "2026" →
+//   [data-decade-level] (static header "2020 – 2029", year buttons with data-picker-control).
+//   Every level has header controls [data-direction="previous"|"next"].
+// - Day buttons carry aria-label "3 December 2026"; neighbouring-month days have data-outside.
+// - Picking a day closes the popover and the input shows MM/DD/YYYY (12/03/2026).
+
+/** Neutral click target inside the Add job modal (its "Add job" H2 title) — closes open date pickers. */
+function jobModalTitleStrategies(scope) {
+  return [
+    {
+      name: "css:[class*=Modal-title](original)",
+      locator: scope.locator('[class*="Modal-title"]'),
+    },
+    {
+      name: "role:heading[level=2]",
+      locator: scope.getByRole("heading", { level: 2 }),
+    },
+  ];
+}
+
+/** Every visible Mantine dates popover on the page (portal — not inside the modal). */
+function datesDropdownStrategies(page) {
+  return [
+    {
+      name: "css:[data-dates-dropdown=true]:visible(original)",
+      locator: page.locator('[data-dates-dropdown="true"]:visible'),
+    },
+    {
+      name: "css:Popover-dropdown:has([data-calendar]):visible",
+      locator: page.locator(
+        '[class*="Popover-dropdown"]:has([data-calendar="true"]):visible'
+      ),
+    },
+  ];
+}
+
+/** Clickable header level button ("December 2026" / "2026") — absent at decade level (static). */
+function calendarHeaderLevelStrategies(dropdown) {
+  return [
+    {
+      name: "css:[class*=calendarHeaderLevel]:not([data-static])(original)",
+      locator: dropdown.locator(
+        'button[class*="calendarHeaderLevel"]:not([data-static])'
+      ),
+    },
+    {
+      name: "css:month/year-level header button without data-direction",
+      locator: dropdown.locator(
+        ':is([data-month-level], [data-year-level]) [class*="calendarHeader"] button:not([data-direction])'
+      ),
+    },
+  ];
+}
+
+/** Decade-level static header holding the visible range, e.g. "2020 – 2029". */
+function calendarDecadeRangeStrategies(dropdown) {
+  return [
+    {
+      name: "css:[data-decade-level] [class*=calendarHeaderLevel](original)",
+      locator: dropdown.locator(
+        '[data-decade-level] [class*="calendarHeaderLevel"]'
+      ),
+    },
+    {
+      name: "css:[data-decade-level] [data-static]",
+      locator: dropdown.locator("[data-decade-level] [data-static]"),
+    },
+  ];
+}
+
+/** Previous/next header control of one calendar level ("data-decade-level", …). */
+function calendarNavControlStrategies(dropdown, levelAttr, direction) {
+  return [
+    {
+      name: `css:[${levelAttr}] [data-direction=${direction}](original)`,
+      locator: dropdown.locator(
+        `[${levelAttr}] button[data-direction="${direction}"]`
+      ),
+    },
+    {
+      name: `css:[${levelAttr}] calendarHeaderControl[data-direction=${direction}]`,
+      locator: dropdown.locator(
+        `[${levelAttr}] [class*="calendarHeaderControl"][data-direction="${direction}"]`
+      ),
+    },
+  ];
+}
+
+/**
+ * Year (decade level) or month (year level) cell button whose whole text is exactly one of
+ * `texts` (e.g. ["2027"] or ["Dec", "December"]). Exact-text match via Playwright `:text-is()`,
+ * no dynamic RegExp (semgrep detect-non-literal-regexp).
+ */
+function calendarPickerControlStrategies(dropdown, levelAttr, texts) {
+  const exactAny = baseSelector =>
+    texts
+      .map(t => dropdown.locator(`${baseSelector}:text-is("${t}")`))
+      .reduce((acc, loc) => acc.or(loc));
+  return [
+    {
+      name: `css:[${levelAttr}] button[data-picker-control] text-is=${texts.join("|")}(original)`,
+      locator: exactAny(`[${levelAttr}] button[data-picker-control]`),
+    },
+    {
+      name: `css:[${levelAttr}] [class*=PickerControl] text-is=${texts.join("|")}`,
+      locator: exactAny(`[${levelAttr}] button[class*="PickerControl"]`),
+    },
+  ];
+}
+
+/** Day button of the shown month (neighbouring-month days excluded). */
+function calendarDayButtonStrategies(dropdown, ariaLabel, dayNumber) {
+  return [
+    {
+      name: `css:[data-month-level] button[aria-label="${ariaLabel}"]:not([data-outside])(original)`,
+      locator: dropdown.locator(
+        `[data-month-level] button[aria-label="${ariaLabel}"]:not([data-outside])`
+      ),
+    },
+    {
+      name: `css:[data-month-level] day button text=${dayNumber}:not([data-outside])`,
+      locator: dropdown.locator(
+        `[data-month-level] button[class*="day"]:not([data-outside]):text-is("${Number(dayNumber)}")`
+      ),
+    },
+  ];
+}
+
+/**
+ * "Add project" modal, scoped like addJobModalScopedStrategies (stale hidden dialogs → last()).
+ * MCP-verified 2026-12-03: title "Add project"; Start/End Date are the same DateField
+ * (placeholder MM/DD/YYYY, optional, no disabled days; popover dx=6, dy=14 under its input).
+ */
+function addProjectModalScopedStrategies(page) {
+  return [
+    {
+      name: "role:dialog, filter(text=Add project), last(original)",
+      locator: page.getByRole("dialog").filter({ hasText: "Add project" }).last(),
+    },
+    {
+      name: "css:dialog[data-modal-content], filter(title=Add project), last",
+      locator: page
+        .locator('section[role="dialog"][data-modal-content="true"]')
+        .filter({
+          has: page.locator('[class*="Modal-title"]', { hasText: "Add project" }),
+        })
+        .last(),
+    },
+  ];
+}
+
 /** Add-job "Budget Category" combobox (selectJobBudgetCategory). */
 function jobBudgetCategoryInputStrategies(scope) {
   return [
@@ -932,6 +1094,14 @@ module.exports = {
   jobEstimatedBudgetInputStrategies,
   jobStartDateInputStrategies,
   jobEndDateInputStrategies,
+  jobModalTitleStrategies,
+  datesDropdownStrategies,
+  calendarHeaderLevelStrategies,
+  calendarDecadeRangeStrategies,
+  calendarNavControlStrategies,
+  calendarPickerControlStrategies,
+  calendarDayButtonStrategies,
+  addProjectModalScopedStrategies,
   jobBudgetCategoryInputStrategies,
   jobSubmitBtnStrategies,
   contractsTabTriggerStrategies,

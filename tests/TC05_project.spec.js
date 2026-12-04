@@ -256,6 +256,9 @@ test('TC77 @regression @projectAndJob : Negative and missing input validations',
         await projectPage.nameInput.fill('Date Order Negative');
         await projectPage.startDateInput.fill('2026-12-31').catch(() => { });
         await projectPage.endDateInput.fill('2026-01-01').catch(() => { });
+        // Added 2026-12-03 (insert-only): typed YYYY-MM-DD is cleared on blur since app commit
+        // dec0cb929, so the end-before-start pair never reached the form — pick it from the calendar.
+        await projectPage.selectProjectStartEndDatesFromCalendar('2026-12-31', '2026-01-01');
         await projectPage.tc05ClickCreateProjectAndInvalidCount();
         const stillOpen = await projectPage.modal.first().isVisible({ timeout: 2000 }).catch(() => false);
         console.log(`[TC77] N5 â€” ASSERT: modal stays open with impossible date range | actual visible: ${stillOpen}`);
@@ -387,6 +390,9 @@ test('TC79 @regression @projectAndJob : Reject project creation with "      " na
 
     await projectPage.startDateInput.fill('2026-01-01').catch(() => {});
     await projectPage.endDateInput.fill('2026-12-31').catch(() => {});
+    // Added 2026-12-03 (insert-only): typed YYYY-MM-DD is cleared on blur since app commit
+    // dec0cb929 — pick the dates from the calendar so only the name is invalid.
+    await projectPage.selectProjectStartEndDatesFromCalendar('2026-01-01', '2026-12-31');
     await projectPage.budgetInput.fill('500000').catch(() => {});
 
     const urlBefore = page.url();
