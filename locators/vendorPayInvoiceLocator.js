@@ -132,6 +132,9 @@ function draftFieldStrategies(page, label) {
  * NAME — not the text — is the stable identifier). */
 function datePickerTriggerStrategies(page, label) {
     return [
+        // App commit dec0cb929 (2026-12-02): the vendor Invoice/Pay App editors' DatePickerInput
+        // buttons became DateField <input>s (label = accessible name, placeholder "Select a date").
+        { name: `main >> role:textbox[name=${label}](exact) [data-dates-input]`, locator: page.locator('main').getByRole('textbox', { name: label, exact: true }).and(page.locator('[data-dates-input="true"]')) },
         { name: `main >> role:button[name=${label}](exact,original)`, locator: page.locator('main').getByRole('button', { name: label, exact: true }) },
         { name: `xpath://main//*[normalize-space(text())="${label}"]/following-sibling::button[1]`, locator: page.locator(`xpath=//main//*[normalize-space(text())="${label}"]/following-sibling::button[1]`) },
         { name: `main >> text=${label}(exact) >> xpath=following::button[1]`, locator: page.locator('main').getByText(label, { exact: true }).locator('xpath=following::button[1]') },
@@ -146,6 +149,9 @@ function calendarDayButtonStrategies(page, fullDateLabel) {
     // number can be isolated without building a RegExp around it.
     const dayNumber = fullDateLabel.split(' ')[0];
     return [
+        // dec0cb929: the DateField calendar is a portal div[data-dates-dropdown] with no role=dialog
+        // (MCP-verified 2026-12-04 on the owner Invoice Date field — same shared component).
+        { name: `css:[data-dates-dropdown]:visible button[aria-label=${fullDateLabel}]`, locator: page.locator(`[data-dates-dropdown="true"]:visible button[aria-label="${fullDateLabel}"]`) },
         { name: `role:dialog >> role:button[name=${fullDateLabel}](exact,original)`, locator: page.getByRole('dialog').getByRole('button', { name: fullDateLabel, exact: true }) },
         { name: `role:button[name=${fullDateLabel}](exact)`, locator: page.getByRole('button', { name: fullDateLabel, exact: true }) },
         { name: `css:[role=dialog] table button:text-is("${dayNumber}")`, locator: page.locator(`[role="dialog"] table button:text-is("${dayNumber}")`).first() },

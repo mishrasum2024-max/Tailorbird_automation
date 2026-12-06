@@ -742,7 +742,7 @@ test.describe("Reconciliation Hub", () => {
       await expect(d, "FAIL: invoice date").toContainText(await rh.browserLocaleDate(seedApi.invoice_date));
       await expect(d, "FAIL: amount").toContainText(amountText);
       await expect(rh.markPaidField(mp.labels.paidAmount)).toHaveAttribute("placeholder", amountText);
-      await expect(rh.markPaidDateButton, "FAIL: Payment Date defaults to today").toHaveText(await rh.browserTodayLong());
+      await expect(rh.markPaidDateButton, "FAIL: Payment Date defaults to today").toHaveValue(await rh.browserTodayUs());
       await rh.markPaidField(mp.labels.paidAmount).fill(mp.draftAmount);
       await rh.markPaidField(mp.labels.referenceNumber).fill(mp.draftReference);
       await rh.markPaidButton(mp.cancel).click();
@@ -750,7 +750,7 @@ test.describe("Reconciliation Hub", () => {
       await rh.openMarkAsPaid();
       await expect(rh.markPaidField(mp.labels.paidAmount), "FAIL: amount reset").toHaveValue("");
       await expect(rh.markPaidField(mp.labels.referenceNumber), "FAIL: reference reset").toHaveValue("");
-      await expect(rh.markPaidDateButton, "FAIL: date reset").toHaveText(await rh.browserTodayLong());
+      await expect(rh.markPaidDateButton, "FAIL: date reset").toHaveValue(await rh.browserTodayUs());
       await rh.markPaidCloseIcon.click();
       await rh.expectMarkPaidClosed();
       page.off("request", onRequest);
@@ -794,8 +794,7 @@ test.describe("Reconciliation Hub", () => {
       await expect(rh.calendarNext, "FAIL: next month must be disabled (max = today)").toBeDisabled();
       const lastDay = await page.evaluate(() => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate() === t.getDate(); });
       if (!lastDay) expect(await rh.disabledCalendarDays(), "FAIL: days after today must be disabled").toBeGreaterThan(0);
-      await page.keyboard.press("Escape");
-      await expect(rh.calendar).toBeHidden();
+      await rh.closeMarkPaidCalendar();
       await expect(rh.markPaidField(mp.labels.referenceNumber)).toHaveAttribute("maxlength", String(mp.referenceMaxLength));
       await expect(rh.markPaidField(mp.labels.remarks)).toHaveAttribute("maxlength", String(mp.remarksMaxLength));
       await rh.markPaidField(mp.labels.referenceNumber).fill(hub.fillChars.reference.repeat(mp.overflowLength.reference));

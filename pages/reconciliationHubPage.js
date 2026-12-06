@@ -595,8 +595,16 @@ class ReconciliationHubPage {
     return healingLocator(L.namedButtonStrategies(this.markPaidDialog, name));
   }
 
+  // dec0cb929 (2026-12-02): Payment Date is a DateField <input> (value MM/DD/YYYY); name kept so callers stay unchanged.
   get markPaidDateButton() {
-    return healingLocator(L.namedButtonStrategies(this.markPaidDialog, hub.markAsPaid.labels.paymentDate));
+    return healingLocator(L.paymentDateFieldStrategies(this.markPaidDialog, hub.markAsPaid.labels.paymentDate));
+  }
+
+  // Closes an open Payment Date calendar without closing the modal (Escape now closes both — MCP-verified 2026-12-04).
+  async closeMarkPaidCalendar() {
+    await healingLocator(L.dialogTitleStrategies(this.markPaidDialog)).first().click();
+    await expect(this.calendar, "FAIL: the Payment Date calendar must close").toBeHidden({ timeout: T.ui });
+    await expect(this.markPaidDialog, "FAIL: Mark as Paid modal must stay open").toBeVisible();
   }
 
   get markPaidCloseIcon() {
@@ -650,6 +658,7 @@ class ReconciliationHubPage {
       return {
         dayName: `${x.getDate()} ${x.toLocaleDateString("en-US", { month: "long" })} ${x.getFullYear()}`,
         long: x.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
+        us: `${pad(x.getMonth() + 1)}/${pad(x.getDate())}/${x.getFullYear()}`,
         iso: `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`,
       };
     }, day);
@@ -657,7 +666,7 @@ class ReconciliationHubPage {
     await expect(this.calendar, "FAIL: date picker opens").toBeVisible({ timeout: T.ui });
     await this.calendarPrevious.click();
     await this.calendarDay(target.dayName).click();
-    await expect(this.markPaidDateButton, `FAIL: Payment Date must show ${target.long}`).toHaveText(target.long);
+    await expect(this.markPaidDateButton, `FAIL: Payment Date must show ${target.us}`).toHaveValue(target.us);
     Logger.info(`Payment Date set to ${target.long}`);
     return target;
   }
@@ -676,6 +685,15 @@ class ReconciliationHubPage {
 
   rowLink(name) {
     return healingLocator(L.rowLinkStrategies(this.page, name));
+  }
+
+  // DateField shows MM/DD/YYYY (app commit dec0cb929).
+  async browserTodayUs() {
+    return this.page.evaluate(() => {
+      const t = new Date();
+      const pad = n => String(n).padStart(2, "0");
+      return `${pad(t.getMonth() + 1)}/${pad(t.getDate())}/${t.getFullYear()}`;
+    });
   }
 
   async browserTodayLong() {

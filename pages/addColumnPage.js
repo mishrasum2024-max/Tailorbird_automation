@@ -406,9 +406,13 @@ class AddColumnPage {
     const targetLabel = `${MONTH_NAMES[targetDate.getMonth()]} ${targetDate.getFullYear()}`;
     const dayButtonName = this._toCalendarButtonName(targetDate);
 
+    // App commit dec0cb929 (2026-12-02): the grid date editor is now a DateField whose calendar is a
+    // portal div[data-dates-dropdown] without role=dialog (MCP-verified 2026-12-04); old dialog kept.
     const calendarDialog = this.page
-      .getByRole("dialog")
-      .filter({ has: this.page.locator("table") })
+      .locator('[data-dates-dropdown="true"]:visible')
+      .or(
+        this.page.getByRole("dialog").filter({ has: this.page.locator("table") })
+      )
       .last();
     await expect(calendarDialog).toBeVisible({ timeout: 8000 });
 

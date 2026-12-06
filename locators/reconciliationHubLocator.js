@@ -331,9 +331,31 @@ function dialogCloseIconStrategies(dialog) {
   ];
 }
 
+// App commit dec0cb929 (2026-12-02) moved date fields to DateField (Mantine DateInput). MCP-verified
+// 2026-12-04 (headed): its calendar is a portal div[data-dates-dropdown="true"] with no role=dialog.
 function calendarDropdownStrategies(page) {
   return [
+    { name: "css:[data-dates-dropdown=true]:visible", locator: page.locator('[data-dates-dropdown="true"]:visible') },
     { name: "role:dialog has role:table", locator: page.getByRole("dialog").filter({ has: page.getByRole("table") }) },
+  ];
+}
+
+// Payment Date is now an <input> (DateField, value MM/DD/YYYY) instead of a button showing
+// "December 4, 2026". MCP-verified 2026-12-04: accessible name "Payment Date", label "Payment Date *".
+function paymentDateFieldStrategies(dialog, label) {
+  return [
+    { name: `role:textbox ${label}`, locator: dialog.getByRole("textbox", { name: label, exact: true }) },
+    { name: `role:button ${label}`, locator: dialog.getByRole("button", { name: label, exact: true }) },
+  ];
+}
+
+// Neutral click target that closes an open DateField calendar but keeps the modal open. MCP-verified
+// 2026-12-04: Escape now closes the calendar AND the Mark as Paid modal; clicking the title closes
+// only the calendar.
+function dialogTitleStrategies(dialog) {
+  return [
+    { name: "css:[class*=Modal-title]", locator: dialog.locator('[class*="Modal-title"]') },
+    { name: "role:heading", locator: dialog.getByRole("heading").first() },
   ];
 }
 
@@ -371,8 +393,11 @@ function groupChipRemoveStrategies(panel, label) {
   ];
 }
 
+// dec0cb929: Invoice Date is now <input data-dates-input placeholder="Select invoice date"> (MCP-verified
+// 2026-12-04 on draft invoice #41212); the old DatePickerInput button is kept as a fallback.
 function invoiceDateButtonStrategies(page, placeholder) {
   return [
+    { name: `placeholder ${placeholder} [data-dates-input]`, locator: page.getByPlaceholder(placeholder, { exact: true }).and(page.locator('[data-dates-input="true"]')) },
     { name: `role:button ${placeholder}`, locator: page.getByRole("button", { name: placeholder, exact: true }) },
   ];
 }
@@ -486,6 +511,8 @@ module.exports = {
   labelledInputStrategies,
   dialogCloseIconStrategies,
   calendarDropdownStrategies,
+  paymentDateFieldStrategies,
+  dialogTitleStrategies,
   toastStrategies,
   groupChipRemoveStrategies,
   groupChipStrategies,

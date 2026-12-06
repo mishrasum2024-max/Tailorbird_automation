@@ -863,6 +863,35 @@ test.describe("Invoice tab", () => {
     // "Empty invoice, please update the 'Invoice Amount' column…". This test is built for the Capex
     // contract job, so when the opened job is not Capex, switch to the newest finalized Capex
     // "Mall in Noida_*" job (the mandatory chain's). No-op when the opened job is already Capex.
+    // Added 2026-12-06 (insert-only): headless run 2026-12-06 — GET /api/jobs?isContractFinalized=true
+    // returned a one-off HTTP 400 (trace), the block below turned it into an empty list and failed
+    // with "opened job 7388 is unknown" although 7388 is a finalized Capex "Mall in Noida_*" job.
+    // The same call returns 200 from the dashboard and the job page with this session
+    // (MCP + session probe 2026-12-06). Wait until the API answers 200 before that lookup.
+    await expect
+      .poll(
+        async () => {
+          const status = await page
+            .evaluate(async () => {
+              const res = await fetch("/api/jobs?isContractFinalized=true");
+              return res.status;
+            })
+            .catch(() => 0);
+          if (status !== 200) {
+            Logger.info(
+              `TC130: GET /api/jobs?isContractFinalized=true answered ${status} — retrying`
+            );
+          }
+          return status;
+        },
+        {
+          message:
+            "FAIL: GET /api/jobs?isContractFinalized=true must answer 200 to pick the Capex job",
+          timeout: 80000,
+          intervals: [2000, 5000, 10000],
+        }
+      )
+      .toBe(200);
     {
       const openedJobId = Number((page.url().match(/\/jobs\/(\d+)/) || [])[1]);
       const finalizedJobs = await page

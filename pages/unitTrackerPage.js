@@ -7,6 +7,7 @@ const { resetActiveFilters } = require("../utils/filterResetHelper");
 const leftPanel = require("./leftPanel");
 const data = require("../fixture/unitTracker.json");
 const L = require("../locators/unitTrackerLocator");
+const { ProjectPage } = require("./projectPage");
 
 const UI_TIMEOUT = 60000;
 
@@ -568,12 +569,30 @@ class UnitTrackerPage {
         f.dateToLabel
       )
     );
-    await from.fill(fromText);
-    await from.press("Enter");
-    await to.fill(toText);
-    await to.press("Enter");
-    await expect(from, 'FAIL: Reno Date "From" not set').toHaveValue(fromText);
-    await expect(to, 'FAIL: Reno Date "To" not set').toHaveValue(toText);
+    // App commit dec0cb929 (2026-12-02) made From/To a DateField that accepts only MM/DD/YYYY and
+    // clears anything else on blur. MCP-verified 2026-12-04 (headed, Test Property 2_The Westerham):
+    // typed "June 1, 2026" is cleared; picking the days from the calendar shows 06/01/2026 and
+    // 06/30/2026 and keeps the panel open. Pick them from the calendar (shared picker).
+    const picker = new ProjectPage(this.page);
+    const openCalendars = this.page.locator('[data-dates-dropdown="true"]:visible');
+    if ((await openCalendars.count()) > 0) {
+      // The panel title is a <p>, so the shared picker cannot find a heading to click — close here.
+      await this.filterPanel.getByText(f.panelTitle, { exact: true }).click();
+      await expect(openCalendars).toHaveCount(0, { timeout: UI_TIMEOUT });
+    }
+    const fromIso = f.dateFilter.fromIso;
+    const toIso = f.dateFilter.toIso;
+    Logger.info(`Reno Date range ${fromText} – ${toText} = ${fromIso} .. ${toIso}`);
+    const shownFrom = await picker.selectDateFromCalendar(from, fromIso, {
+      scope: this.filterPanel,
+      label: 'Reno Date "From"',
+    });
+    const shownTo = await picker.selectDateFromCalendar(to, toIso, {
+      scope: this.filterPanel,
+      label: 'Reno Date "To"',
+    });
+    await expect(from, 'FAIL: Reno Date "From" not set').toHaveValue(shownFrom);
+    await expect(to, 'FAIL: Reno Date "To" not set').toHaveValue(shownTo);
     await this.applyFilter();
   }
 
