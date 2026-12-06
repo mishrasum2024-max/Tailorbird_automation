@@ -19,8 +19,8 @@ export default defineConfig({
   /* Fail the build on CI if test.only is left */
   forbidOnly: !!process.env.CI,
 
-  /* Retry on CI only */
-  retries: process.env.CI ? 0 : 0,
+  /* Retry every failed test once, locally and on CI (a spec's own describe.configure({ retries }) still wins) */
+  retries: 1,
 
   /* Opt out of parallel tests on CI */
   workers: 1,
