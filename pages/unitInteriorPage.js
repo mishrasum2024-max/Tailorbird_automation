@@ -1031,6 +1031,362 @@ class UnitInteriorPage {
     );
     return values;
   }
+
+  // ── FEAT-1407 Support Multiple Active Jobs per Unit (TC625–TC634) ──────────
+  // Added 2026-12-07 (insert-only). MCP-verified live 2026-12-07 (owner session, Westerham, headed):
+  // - Release dialog → "Release with Scopes" sends POST /api/jobs/<jobId>/unit-release.
+  // - GET /api/jobs/<jobId>/unit-interior-contract-rows?unitId=<id> returns the unit's scope rows in
+  //   that job ({ rows: [{ scope_name, status }] }) and unitOtherJobsById[<unitId>] = the other jobs
+  //   the release dialog lists ({ otherJobId, otherJobTitle, status }).
+  // - Jobs are opened by their ID: "Automation Job" (3827) is also part of 3828's title.
+  // - The dialog has no accessible name; its scope columns come from its column headers ("Units",
+  //   "Bid 1" … on #3907) and every unit row has one checkbox per scope named "<unit> — <scope>".
+  //   A scope the unit already has in this job is not pre-ticked. The open dialog's units and scopes
+  //   are kept in this._feat1407Dialog so every unit-row locator can use an exact checkbox name.
+
+  /** FEAT-1407 strategies (new locator function, required lazily so no existing import changes). */
+  _multiActiveJobs() {
+    if (!this._multiActiveJobsStrategies) {
+      this._multiActiveJobsStrategies = require("../locators/unitInteriorLocator").multiActiveJobsStrategies(this.page);
+    }
+    return this._multiActiveJobsStrategies;
+  }
+
+  /** The Release dialog, matched by its title (it has no accessible name). */
+  _feat1407ReleaseDialog() {
+    return healingLocator(this._multiActiveJobs().releaseDialog());
+  }
+
+  /** Units of the open Release dialog, for log lines ("606, 607"). */
+  _feat1407DialogUnits() {
+    return ((this._feat1407Dialog && this._feat1407Dialog.units) || []).join(", ");
+  }
+
+  /** The open dialog's table row of one unit (exact checkbox name of the job's first scope). */
+  _feat1407UnitRow(unitNumber) {
+    const scopes = this._feat1407Dialog && this._feat1407Dialog.scopes;
+    if (!scopes || !scopes.length) {
+      throw new Error(`FAIL: Release dialog scopes unknown — open it with openReleaseDialogForUnits() before reading unit ${unitNumber}`);
+    }
+    return healingLocator(this._multiActiveJobs().releaseDialogUnitRow(unitNumber, scopes[0]));
+  }
+
+  /**
+   * Jobs listing → search the job ID → open it by its exact ID link → Contracts → Units.
+   * Same page flow as navigateToJobUnitsTab(), but matched on the ID instead of a title.
+   * @param {number|string} jobId
+   */
+  async openJobUnitsTabById(jobId) {
+    Logger.step(`[UnitInterior] Opening job #${jobId} → Contracts → Units`);
+    await this.page.goto(`${process.env.BASE_URL}/jobs`, {
+      waitUntil: "domcontentloaded",
+      timeout: 120000,
+    });
+    // Same 70% zoom as navigateToJobUnitsTab() and TC18's beforeEach (keeps the Units grid columns mounted).
+    await this.page.evaluate(() => {
+      document
+        .querySelectorAll("main, .mantine-AppShell-navbar")
+        .forEach(el => {
+          el.style.zoom = "70%";
+        });
+    });
+    await resetActiveFilters(this.page);
+    const searchInput = healingLocator(this._multiActiveJobs().jobsSearchInput());
+    await expect(searchInput, "FAIL: Jobs listing search box not shown").toBeVisible({ timeout: 80000 });
+    InteractionLogger.logFormFill("Jobs search input", String(jobId));
+    await searchInput.fill(String(jobId));
+    // The Jobs listing filters on Enter (same as navigateToJobUnitsTab).
+    await searchInput.press("Enter");
+    // .first(): RevoGrid can mount the pinned ID column twice (pinned + scroll pane); both are the same job.
+    const idLink = healingLocator(this._multiActiveJobs().jobIdLink(jobId)).first();
+    await expect(idLink, `FAIL: Job #${jobId} not found in the Jobs listing`).toBeVisible({ timeout: 80000 });
+    InteractionLogger.logButtonClick(`Job ID link: ${jobId}`, String(jobId));
+    await idLink.click();
+    await this.page.waitForURL(url => url.pathname === `/jobs/${jobId}`, { timeout: 60000 });
+    await this.navigateToContractsTab();
+    await this.navigateToUnitsSubTab();
+    Logger.success(`[UnitInterior] Job #${jobId} Units tab open`);
+  }
+
+  /** Scope names of the open Release dialog, from its column headers (the "Units" header is skipped). */
+  async releaseDialogScopes() {
+    const headers = healingLocator(this._multiActiveJobs().dialogColumnHeaders());
+    let names = [];
+    await expect
+      .poll(
+        async () => {
+          names = (await headers.allInnerTexts()).map(t => t.trim()).filter(t => t && t !== "Units");
+          return names.length;
+        },
+        { message: "FAIL: Release dialog shows no scope column", timeout: 60000 }
+      )
+      .toBeGreaterThan(0);
+    return names;
+  }
+
+  /**
+   * Searches the Units tab, selects the given units and opens the Release dialog
+   * (waits until the dialog has finished loading and shows a row for every unit).
+   * @param {string[]} unitNumbers
+   * @param {string} searchText  text that shows all of the units at once
+   * @returns {Promise<string[]>} the job's scope names (dialog columns)
+   */
+  async openReleaseDialogForUnits(unitNumbers, searchText) {
+    Logger.step(`[UnitInterior] Units ${unitNumbers.join(", ")}: opening the Release dialog`);
+    this._feat1407Dialog = null;
+    await this.loc.unitSearchInput.waitFor({ state: "visible", timeout: 60000 });
+    InteractionLogger.logFormFill("Search by unit name", searchText);
+    await this.loc.unitSearchInput.fill(searchText);
+    await this.loc.unitSearchInput.press("Enter");
+    for (const unit of unitNumbers) {
+      await expect(
+        this.loc.rowCheckboxByUnitNum(unit),
+        `FAIL: Unit ${unit} not listed in the Units tab after searching "${searchText}"`
+      ).toBeVisible({ timeout: 60000 });
+      await this.selectUnit(unit);
+    }
+    await this.clickReleaseUnitsButton();
+    const dialog = this._feat1407ReleaseDialog();
+    await expect(dialog, 'FAIL: "Release Units with Scopes" dialog did not open').toBeVisible({ timeout: 60000 });
+    await expect(dialog.getByText("Loading…"), "FAIL: Release dialog never finished loading").toBeHidden({ timeout: 60000 });
+    const scopes = await this.releaseDialogScopes();
+    this._feat1407Dialog = { units: [...unitNumbers], scopes };
+    for (const unit of unitNumbers) {
+      await expect(this._feat1407UnitRow(unit), `FAIL: Release dialog has no row for unit ${unit}`).toBeVisible({ timeout: 60000 });
+    }
+    Logger.success(`[UnitInterior] Release dialog lists units ${unitNumbers.join(", ")}; scopes ${scopes.join(", ")}`);
+    return scopes;
+  }
+
+  /**
+   * Reads the "Also in renovation under Job #<id> (<status>) · View job" note(s) of one unit row
+   * in the open Release dialog.
+   * @returns {Promise<{jobId:number,status:string,href:string|null,target:string|null,text:string}[]>}
+   */
+  async readOtherJobNotes(unitNumber, notePrefix, linkName) {
+    const row = this._feat1407UnitRow(unitNumber);
+    const notes = healingLocator(this._multiActiveJobs().otherJobNotes(row, notePrefix));
+    const count = await notes.count();
+    const result = [];
+    for (let i = 0; i < count; i++) {
+      const note = notes.nth(i);
+      const text = (await note.innerText()).replace(/\s+/g, " ").trim();
+      const link = healingLocator(this._multiActiveJobs().viewJobLink(note, linkName));
+      // One note names one job and holds exactly one "View job" link (MCP-verified).
+      const href = (await link.count()) ? await link.first().getAttribute("href") : null;
+      const target = (await link.count()) ? await link.first().getAttribute("target") : null;
+      for (const m of text.matchAll(/Job #(\d+) \(([^)]+)\)/g)) {
+        result.push({ jobId: Number(m[1]), status: m[2], href, target, text });
+      }
+    }
+    Logger.info(`[UnitInterior] Unit ${unitNumber} other-job notes: ${result.length ? JSON.stringify(result) : "none"}`);
+    return result;
+  }
+
+  /** The "View job" link of the note naming a given job, in one unit row of the open Release dialog. */
+  otherJobViewLink(unitNumber, otherJobId, notePrefix, linkName) {
+    const row = this._feat1407UnitRow(unitNumber);
+    const note = healingLocator(this._multiActiveJobs().otherJobNotes(row, notePrefix)).filter({ hasText: `#${otherJobId} ` });
+    return healingLocator(this._multiActiveJobs().viewJobLink(note, linkName));
+  }
+
+  /** One scope checkbox of the open Release dialog ("<unit> — <scope>", exact). */
+  scopeCheckbox(unitNumber, scope) {
+    return healingLocator(this._multiActiveJobs().scopeCheckbox(unitNumber, scope));
+  }
+
+  /** True when every scope checkbox of the unit in the open Release dialog is enabled (unit can be selected). */
+  async unitScopesSelectable(unitNumber) {
+    for (const scope of this._feat1407Dialog.scopes) {
+      const box = this.scopeCheckbox(unitNumber, scope);
+      if (!(await box.count()) || !(await box.isEnabled())) {
+        Logger.info(`[UnitInterior] Unit ${unitNumber}: scope "${scope}" checkbox missing or disabled`);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Ticks every scope in the open Release dialog, clicks "Release with Scopes" and checks the
+   * POST /api/jobs/<jobId>/unit-release answer (2xx) and that the dialog closes.
+   */
+  async releaseOpenDialogWithAllScopes(jobId, errorToastText = "Failed to release units") {
+    return this._feat1407Release(jobId, null, errorToastText);
+  }
+
+  /**
+   * Ticks only the given scopes (for every unit in the open Release dialog) and releases —
+   * e.g. re-releasing a unit in the same job to add one scope (TC631).
+   */
+  async releaseOpenDialogWithScopes(jobId, scopes, errorToastText = "Failed to release units") {
+    return this._feat1407Release(jobId, scopes, errorToastText);
+  }
+
+  /** The checkboxes to tick: every scope checkbox, or only the named scopes of every dialog unit. */
+  _feat1407BoxesToTick(scopes) {
+    if (!scopes) {
+      const all = healingLocator(this._multiActiveJobs().dialogScopeCheckboxes());
+      return { count: () => all.count(), nth: i => all.nth(i) };
+    }
+    const boxes = [];
+    for (const unit of this._feat1407Dialog.units) {
+      for (const scope of scopes) boxes.push(this.scopeCheckbox(unit, scope));
+    }
+    return { count: async () => boxes.length, nth: i => boxes[i] };
+  }
+
+  async _feat1407Release(jobId, scopes, errorToastText) {
+    const units = this._feat1407DialogUnits();
+    const what = scopes ? `scope(s) ${scopes.join(", ")}` : "every scope";
+    Logger.step(`[UnitInterior] Releasing units ${units} into job #${jobId} with ${what}`);
+    const dialog = this._feat1407ReleaseDialog();
+    const boxes = this._feat1407BoxesToTick(scopes);
+    await expect(boxes.nth(0), `FAIL: Release dialog shows no checkbox for ${what}`).toBeVisible({ timeout: 60000 });
+    // Run-verified 2026-12-07 (TC627): beta can answer a one-off 400 whose body is a failed backend query
+    // ("Failed query: select "role" from "organization_membership" …") — nothing is released then.
+    // MCP-verified 2026-12-07 (400 fulfilled locally, never sent): the dialog stays open with the scopes
+    // ticked and a "Failed to release units" toast covers the button; closing it and clicking again sends
+    // a new POST. So a failed answer is retried in the same dialog, up to 4 tries, 5s apart (the beta DB
+    // window is ~45s, see the 400 root-cause note).
+    let status;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const n = await boxes.count();
+      for (let i = 0; i < n; i++) {
+        const box = boxes.nth(i);
+        if (!(await box.isChecked())) await box.check();
+      }
+      await expect(this.loc.releaseWithScopesBtn, 'FAIL: "Release with Scopes" must be enabled once the scopes are ticked').toBeEnabled({ timeout: 10000 });
+      const [res] = await Promise.all([
+        this.page.waitForResponse(
+          r => r.url().includes(`/api/jobs/${jobId}/unit-release`) && r.request().method() === "POST",
+          { timeout: 80000 }
+        ),
+        this.loc.releaseWithScopesBtn.click(),
+      ]);
+      status = res.status();
+      if (status < 300) break;
+      const body = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 120);
+      Logger.error(`[UnitInterior] POST unit-release #${jobId} (units ${units}) answered ${status} (attempt ${attempt}/4): ${body}`);
+      if (attempt === 4) break;
+      await this._closeReleaseErrorToasts(errorToastText);
+      // Back-off before the next try (documented above: beta's DB window), not a UI wait.
+      await this.page.waitForTimeout(5000);
+      await expect(dialog, "FAIL: Release dialog closed after a failed release").toBeVisible({ timeout: 10000 });
+    }
+    expect(status, `FAIL: POST /api/jobs/${jobId}/unit-release (units ${units}) answered ${status} on every try`).toBeLessThan(300);
+    await expect(dialog, "FAIL: Release dialog did not close after releasing").toBeHidden({ timeout: 60000 });
+    Logger.success(`[UnitInterior] Units ${units} released into job #${jobId} with ${what} (HTTP ${status})`);
+    this._feat1407Dialog = null;
+    return status;
+  }
+
+  /** Closes every "Failed to release units" toast (it covers the dialog's buttons). */
+  async _closeReleaseErrorToasts(errorToastText) {
+    const toasts = healingLocator(this._multiActiveJobs().releaseErrorToasts(errorToastText));
+    for (let i = 0; i < 5 && (await toasts.count()); i++) {
+      // .first(): toasts are closed one at a time; whichever is first is the next one to close.
+      const toast = toasts.first();
+      await healingLocator(this._multiActiveJobs().toastCloseButton(toast)).click().catch(() => {});
+      await expect(toast, "FAIL: error toast did not close").toBeHidden({ timeout: 10000 }).catch(() => {});
+    }
+  }
+
+  /**
+   * Negative path (TC634): ticks every scope and clicks "Release with Scopes" while POST unit-release is
+   * answered 400 by the browser itself (page.route fulfil — the request never reaches beta, nothing is
+   * written). Checks the error toast, that the dialog stays open and that the scopes stay ticked.
+   */
+  async releaseOpenDialogWithSimulatedFailure(jobId, errorToastText) {
+    const units = this._feat1407DialogUnits();
+    Logger.step(`[UnitInterior] Units ${units}: release into job #${jobId} answered 400 (simulated, not sent)`);
+    const dialog = this._feat1407ReleaseDialog();
+    const boxes = this._feat1407BoxesToTick(null);
+    const isRelease = url => url.pathname === `/api/jobs/${jobId}/unit-release`;
+    let intercepted = 0;
+    const handler = route => {
+      if (route.request().method() !== "POST") return route.fallback();
+      intercepted += 1;
+      return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: errorToastText }) });
+    };
+    await this.page.route(isRelease, handler);
+    try {
+      const n = await boxes.count();
+      for (let i = 0; i < n; i++) {
+        if (!(await boxes.nth(i).isChecked())) await boxes.nth(i).check();
+      }
+      await expect(this.loc.releaseWithScopesBtn, 'FAIL: "Release with Scopes" must be enabled once every scope is ticked').toBeEnabled({ timeout: 10000 });
+      const [res] = await Promise.all([
+        this.page.waitForResponse(r => isRelease(new URL(r.url())) && r.request().method() === "POST", { timeout: 30000 }),
+        this.loc.releaseWithScopesBtn.click(),
+      ]);
+      expect(res.status(), "FAIL: the simulated release answer must be 400").toBe(400);
+      expect(intercepted, "FAIL: the release request was not intercepted").toBe(1);
+      await expect(
+        healingLocator(this._multiActiveJobs().releaseErrorToasts(errorToastText)).first(),
+        `FAIL: "${errorToastText}" toast not shown after a failed release`
+      ).toBeVisible({ timeout: 30000 });
+      await expect(dialog, "FAIL: Release dialog must stay open after a failed release").toBeVisible();
+      for (let i = 0; i < n; i++) {
+        await expect(boxes.nth(i), "FAIL: scopes must stay ticked after a failed release").toBeChecked();
+      }
+      Logger.success(`[UnitInterior] Failed release kept the dialog open with ${n} scope(s) ticked and showed "${errorToastText}"`);
+    } finally {
+      await this.page.unroute(isRelease, handler);
+    }
+    await this._closeReleaseErrorToasts(errorToastText);
+  }
+
+  /**
+   * Opens a job's Units tab by ID and its Release dialog for the units. Read-only, so a slow or failed
+   * load (beta under parallel workers) is retried from the Jobs listing: up to 3 tries, 5s apart.
+   * @returns {Promise<string[]>} the job's scope names
+   */
+  async openReleaseDialogInJob(jobId, unitNumbers, searchText) {
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await this.openJobUnitsTabById(jobId);
+        return await this.openReleaseDialogForUnits(unitNumbers, searchText);
+      } catch (e) {
+        lastError = e;
+        Logger.error(`[UnitInterior] Opening job #${jobId}'s Release dialog for units ${unitNumbers.join(", ")} failed (attempt ${attempt}/3): ${String(e.message).split("\n")[0]}`);
+        // Back-off before reloading the Jobs listing (slow beta), not a UI wait.
+        await this.page.waitForTimeout(5000);
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * Read-only: the unit's scope rows in a job and the other jobs the Release dialog lists for it.
+   * @returns {Promise<{statuses:string[], scopes:{scope:string,status:string}[], otherJobs:{otherJobId:number,status:string}[]}>}
+   */
+  async contractUnitStateFromApi(jobId, unitId) {
+    const base = String(process.env.BASE_URL || "").replace(/\/+$/, "");
+    // Up to 4 tries, 5s apart: beta can answer a one-off 400 (run-verified 2026-12-07, TC625).
+    let res;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      res = await this.page.request.get(`${base}/api/jobs/${jobId}/unit-interior-contract-rows?unitId=${unitId}`);
+      if (res.status() === 200) break;
+      Logger.error(`[UnitInterior] unit-interior-contract-rows #${jobId} unit ${unitId} answered ${res.status()} (attempt ${attempt}/4)`);
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
+    expect(res.status(), `FAIL: unit-interior-contract-rows for job #${jobId} did not return 200`).toBe(200);
+    const body = await res.json();
+    const rows = body.rows || [];
+    return {
+      statuses: rows.map(r => r.status),
+      scopes: rows.map(r => ({ scope: r.scope_name, status: r.status })),
+      otherJobs: (body.unitOtherJobsById || {})[String(unitId)] || [],
+    };
+  }
+
+  /** Unit Interior full release flow for one job: open it by ID, select the units, release with every scope. */
+  async releaseUnitsIntoJob(jobId, unitNumbers, searchText, errorToastText) {
+    await this.openReleaseDialogInJob(jobId, unitNumbers, searchText);
+    return this.releaseOpenDialogWithAllScopes(jobId, errorToastText);
+  }
 }
 
 module.exports = { UnitInteriorPage, JOB_NAME, JOB_ID };

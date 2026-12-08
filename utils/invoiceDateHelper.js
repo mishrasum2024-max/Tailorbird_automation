@@ -22,17 +22,12 @@ const { Logger } = require("./logger");
  * @returns {Promise<boolean>} true when the invoice has a date after the call
  */
 async function ensureInvoiceDateSet(page, { timeout = 15000 } = {}) {
-  // App commit dec0cb929 (2026-12-02, "Let every date field accept a typed MM/DD/YYYY") replaced
-  // the DatePickerInput <button> with DateField (Mantine DateInput): an
-  // <input data-dates-input="true" placeholder="Select invoice date">, value "" when empty and
-  // "MM/DD/YYYY" when set. MCP-verified 2026-12-04 (headed) on job 4304, draft invoice #41212:
-  // clicking the input opens the calendar (portal div[data-dates-dropdown], no role=dialog), the
-  // today button saves PUT invoice_date and Confirm Invoice turns enabled. Match either element
-  // so both layouts work.
   const trigger = page
     .getByText("Invoice Date:", { exact: true })
     .first()
-    .locator('xpath=following-sibling::*[1]//*[@data-dates-input="true"]');
+    .locator(
+      'xpath=following-sibling::*[1]//button[@data-dates-input="true"]'
+    );
 
   const present = await trigger
     .waitFor({ state: "visible", timeout })
@@ -48,18 +43,13 @@ async function ensureInvoiceDateSet(page, { timeout = 15000 } = {}) {
     return false;
   }
 
-  const isInput =
-    (await trigger.evaluate(el => el.tagName.toLowerCase())) === "input";
-  const shownDate = async () =>
-    (isInput ? await trigger.inputValue() : await trigger.innerText()).trim();
   const isEmpty = async () =>
-    isInput
-      ? (await trigger.inputValue()).trim() === ""
-      : (await trigger
-          .locator(".mantine-DatePickerInput-placeholder")
-          .count()) > 0;
+    (await trigger.locator(".mantine-DatePickerInput-placeholder").count()) >
+    0;
   if (!(await isEmpty())) {
-    Logger.info(`[InvoiceDate] Already set to "${await shownDate()}".`);
+    Logger.info(
+      `[InvoiceDate] Already set to "${(await trigger.innerText()).trim()}".`
+    );
     return true;
   }
 
@@ -98,7 +88,9 @@ async function ensureInvoiceDateSet(page, { timeout = 15000 } = {}) {
       timeout: 10000,
     })
     .toBe(false);
-  Logger.success(`[InvoiceDate] Set to "${await shownDate()}".`);
+  Logger.success(
+    `[InvoiceDate] Set to "${(await trigger.innerText()).trim()}".`
+  );
   return true;
 }
 

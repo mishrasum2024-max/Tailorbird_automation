@@ -1146,9 +1146,7 @@ exports.ProjectPage = class ProjectPage {
     await this.page.waitForLoadState("load");
     await this.page.waitForTimeout(2000);
     await expect(this.createJobBtn).toBeVisible();
-    // 2026-12-04 local run (TC594): on a slow beta load the Jobs grid was still showing its
-    // skeleton and Create Job stays disabled until it finishes — 5s was not enough.
-    await expect(this.createJobBtn).toBeEnabled({ timeout: 60000 });
+    await expect(this.createJobBtn).toBeEnabled();
     await this.createJobBtn.click();
     await expect(this.modal).toBeVisible();
   }

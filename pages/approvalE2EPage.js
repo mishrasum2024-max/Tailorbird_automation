@@ -315,6 +315,52 @@ class ApprovalE2EPage {
       "FAIL: Create Project must send the project-create request"
     ).toBeTruthy();
     const started = Date.now();
+    // Added 2026-12-08 (insert-only) for TC588. CI runs 1129, 1133 and 1145 failed the first chain
+    // attempt here: the project-create request answered 400 "Unable to save the changes. Please check
+    // your input and try again." after 47-53 s (CI traces). That is the server's generic database-error
+    // reply. The create runs in one transaction (bird-table addRow locks every project row of the
+    // organization; it took 42-87 s in every passing CI chain), so a 400 saves nothing: CI 1145's failed
+    // project Automa_Test_261207_W8LB34 does not exist (MCP-verified), and the next create succeeded in
+    // all three runs. MCP-verified with a mocked 400: the Add project modal stays open with the form
+    // filled, and its "Failed to create project" toast can cover the Create Project button until it is
+    // closed. On that reply only, close the toast and send the create again (up to 2 more times); the
+    // expect below still checks the last answer. Any other answer leaves this loop at once.
+    for (let retry = 1; retry <= 2; retry++) {
+      const answer = await Promise.race([
+        createRequest.response(),
+        new Promise(resolve => setTimeout(() => resolve(null), 150000)),
+      ]);
+      const message =
+        answer?.status() === 400
+          ? await answer
+              .json()
+              .then(body => String(body?.message || ""))
+              .catch(() => "")
+          : "";
+      if (!/Unable to save the changes/i.test(message)) break;
+      Logger.info(
+        `Create Project: server answered 400 "${message}" — sending the create again (${retry}/2)`
+      );
+      const errorToast = page
+        .locator(".mantine-Notification-root")
+        .filter({ hasText: /Failed to create project/i })
+        .first();
+      await errorToast
+        .locator("button")
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => {});
+      await errorToast
+        .waitFor({ state: "detached", timeout: 10000 })
+        .catch(() => {});
+      const resent = page
+        .waitForRequest(isCreate, { timeout: 15000 })
+        .catch(() => null);
+      await projectPage.addProjectBtn.click({ timeout: 30000 }).catch(() => {});
+      const nextRequest = await resent;
+      if (!nextRequest) break;
+      createRequest = nextRequest;
+    }
     const finished = await Promise.race([
       createRequest.response(),
       new Promise(resolve => setTimeout(() => resolve(null), 150000)),
@@ -425,7 +471,47 @@ class ApprovalE2EPage {
       .getByRole("button", { name: /Save Changes|Save/i })
       .first();
     await expect(save).toBeEnabled({ timeout: 10000 });
+    // Added 2026-12-08 (insert-only): listen for the save's answer, used by the retry below.
+    const isOverviewSave = res =>
+      res.request().method() === "PUT" &&
+      new URL(res.url()).pathname === "/api/bird-table/rows";
+    let saveAnswer = page
+      .waitForResponse(isOverviewSave, { timeout: 60000 })
+      .catch(() => null);
     await save.click();
+    // Added 2026-12-08 (insert-only) for TC588. CI run 1145's retry failed at the toBeHidden below:
+    // the save (PUT /api/bird-table/rows, job 7441) answered 400 'Failed query: select "role" from
+    // "organization_membership" ...', the server's role lookup failing (the same GETs answered 200
+    // about 30 s later), so the drawer stayed open. MCP-verified with a mocked 400 (job 7464,
+    // 1920x1080): the drawer stays open with the value kept and Save enabled, and Save sends the
+    // update again. On a 400 only, wait 5 s and save again (up to 2 more times). The race with the
+    // drawer closing means a normal save is not slowed down; the expect below is unchanged.
+    for (let retry = 1; retry <= 2; retry++) {
+      const answer = await Promise.race([
+        saveAnswer,
+        dialog
+          .waitFor({ state: "hidden", timeout: 60000 })
+          .then(() => "closed")
+          .catch(() => null),
+      ]);
+      if (answer === "closed" || !answer || answer.status() !== 400) break;
+      Logger.info(
+        `Contract overview: save answered 400 — saving again in 5 s (${retry}/2)`
+      );
+      await page.waitForTimeout(5000);
+      await page
+        .locator(".mantine-Notification-root")
+        .filter({ hasText: /Failed to update/i })
+        .first()
+        .locator("button")
+        .first()
+        .click({ timeout: 3000 })
+        .catch(() => {});
+      saveAnswer = page
+        .waitForResponse(isOverviewSave, { timeout: 60000 })
+        .catch(() => null);
+      await save.click({ timeout: 30000 }).catch(() => {});
+    }
     await expect(dialog).toBeHidden({ timeout: 30000 });
     Logger.success(`Contract overview: Estimated Total Cost set to ${amount}`);
   }

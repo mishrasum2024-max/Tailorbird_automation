@@ -20,6 +20,15 @@ test.use({
 // Timeouts: 300 s per test by default; the three tests that create and approve invoices raise it to 600 s.
 test.describe("Reconciliation Hub", () => {
   test.describe.configure({ timeout: 300000 });
+  // Added 2026-12-07 (insert-only). CI TC614 "Apply must be enabled after choosing a filter" (disabled for 60s).
+  // Root cause, MCP-verified (headed): hub filters are saved server-side in the user's
+  // table-view-config __defaultConfig.filters (PUT on Apply, survives reload), and when the chosen value is
+  // ALREADY applied, ticking it again leaves Apply disabled. playwright.yml runs `--workers=4` with
+  // fullyParallel: true, so this file's tests ran at the same time as the same user: TC611 applies the same
+  // "Property: Test property8 for Reconcile flow" filter and every beforeEach rewrites that shared config,
+  // so TC614 could open with the filter already applied. Run this file's tests one after another in one
+  // worker ("default" mode: each failure is still independent, nothing is skipped); other specs stay parallel.
+  test.describe.configure({ mode: "default" });
   let rh;
   let listResponse;
   let restoreLayout = false;
@@ -242,10 +251,12 @@ test.describe("Reconciliation Hub", () => {
       Logger.success(`Rendered cells verified (${Object.keys(expected).length} columns)`);
     });
 
-    await test.step("Row actions for an empty payment status: exactly View Invoice and Mark as Paid", async () => {
+    await test.step("Row actions for an empty payment status: exactly View Invoice, Mark as Paid and Delete", async () => {
       await expect(rh.allRowActionButtons, `FAIL: exactly ${hub.rowActions.emptyStatusActionCount} row actions`).toHaveCount(hub.rowActions.emptyStatusActionCount);
       await expect(rh.viewInvoiceButtons, "FAIL: one View Invoice icon").toHaveCount(1);
       await expect(rh.markAsPaidButtons, "FAIL: one Mark as Paid icon").toHaveCount(1);
+      // App PR #1614: the BirdTable grid adds its own Delete (archive) to every row.
+      await expect(rh.rowAction("delete"), "FAIL: one Delete icon").toHaveCount(1);
       for (const key of hub.rowActions.absentForEmptyStatus) {
         await expect(rh.rowAction(key), `FAIL: "${hub.rowActions[key]}" must not show for an empty payment status`).toHaveCount(0);
       }
@@ -611,11 +622,11 @@ test.describe("Reconciliation Hub", () => {
     });
 
     await test.step("Table settings: Reset to organization default is staged, then saved", async () => {
-      await rh.openTableSettings();
+      await rh.openTableSettingsAfterSave();
       await rh.displayNameInput(ts.renameColumn).fill(ts.renameTo);
       await rh.clickTableSettingsSaving(ts.saveChanges);
       await rh.closeTableSettings();
-      await rh.openTableSettings();
+      await rh.openTableSettingsAfterSave();
       await expect(rh.tsButton(ts.resetToOrgDefault), "FAIL: reset link must show once the layout differs").toBeVisible();
       await rh.tsButton(ts.resetToOrgDefault).click();
       await expect(rh.tableSettings.getByText(ts.unsavedChanges, { exact: true }), "FAIL: reset must be staged as unsaved").toBeVisible();
@@ -705,19 +716,22 @@ test.describe("Reconciliation Hub", () => {
     await test.step("Bulk Archive -> Cancel archives nothing", async () => {
       const before = (await rh.getGridRows()).length;
       const deletes = [];
-      const onRequest = r => { if (r.url().includes(hub.api.reconciliation) && r.method() === "DELETE") deletes.push(r.url()); };
+      const onRequest = r => { if (r.url().includes(hub.api.bulkDelete) && r.method() === "POST") deletes.push(r.url()); };
       page.on("request", onRequest);
       const [rowA, rowB] = await rh.getGridRows();
       await rh.selectRowFor(rowA.invoice_number);
       await rh.selectRowFor(rowB.invoice_number);
       await rh.openBulkArchive();
-      await expect(rh.bulkDialog, "FAIL: bulk message for 2").toContainText(rh.bulkMessage(2));
+      await rh.expectBulkArchiveWarnings([rowA, rowB]);
       await rh.bulkDialog.getByRole("button", { name: hub.bulkArchive.cancel, exact: true }).click();
       await expect(rh.bulkDialog).toBeHidden();
       page.off("request", onRequest);
       expect(deletes, "FAIL: Cancel must not call the archive API").toEqual([]);
-      expect(await rh.rowCheckboxes.evaluateAll(cs => cs.every(c => !c.checked)), "FAIL: Cancel clears the selection").toBe(true);
-      await rh.expectToolbarActive(true, "FAIL: toolbar back after Cancel");
+      // App PR #1614: Cancel only closes the confirm; both rows stay ticked (verified live 2026-12-08).
+      await expect.poll(() => rh.rowCheckboxes.evaluateAll(cs => cs.filter(c => c.checked).length), { message: "FAIL: Cancel keeps both rows selected" }).toBe(2);
+      await rh.unselectRowFor(rowA.invoice_number);
+      await rh.unselectRowFor(rowB.invoice_number);
+      await rh.expectToolbarActive(true, "FAIL: toolbar back after unticking both rows");
       expect((await rh.getGridRows()).length, "FAIL: rows unchanged").toBe(before);
       Logger.success("Bulk archive Cancel verified");
     });
@@ -733,7 +747,13 @@ test.describe("Reconciliation Hub", () => {
       await rh.search(hub.seed.invoiceNumber);
       await rh.expectGridRowCount(1, "FAIL: seed invoice");
       const posts = [];
-      const onRequest = r => { if (r.url().includes(hub.api.reconciliation) && r.method() === "POST") posts.push(r.url()); };
+      const onRequest = r => {
+        if (!r.url().includes(hub.api.birdRows) || r.method() !== "POST") return;
+        try {
+          const body = JSON.parse(r.postData() || "{}");
+          if (body?.data?.action === hub.api.markPaidAction) posts.push(r.url());
+        } catch { /* ignore */ }
+      };
       page.on("request", onRequest);
       await rh.openMarkAsPaid();
       const d = rh.markPaidDialog;
@@ -760,7 +780,13 @@ test.describe("Reconciliation Hub", () => {
 
     await test.step("Validations: blank, mismatch, zero, negative, non-numeric, future dates, field lengths", async () => {
       const posts = [];
-      const onRequest = r => { if (r.url().includes(hub.api.reconciliation) && r.method() === "POST") posts.push(r.url()); };
+      const onRequest = r => {
+        if (!r.url().includes(hub.api.birdRows) || r.method() !== "POST") return;
+        try {
+          const body = JSON.parse(r.postData() || "{}");
+          if (body?.data?.action === hub.api.markPaidAction) posts.push(r.url());
+        } catch { /* ignore */ }
+      };
       page.on("request", onRequest);
       await rh.openMarkAsPaid();
       const d = rh.markPaidDialog;
@@ -827,20 +853,31 @@ test.describe("Reconciliation Hub", () => {
       await rh.markPaidField(mp.labels.referenceNumber).fill(reference);
       await rh.markPaidField(mp.labels.remarks).fill(mp.remarks);
       const [res] = await Promise.all([
-        page.waitForResponse(r => r.url().endsWith(`${hub.api.reconciliation}/${ids[0]}`) && r.request().method() === "POST", { timeout: hub.timeouts.ui }),
+        page.waitForResponse(r => {
+          if (!r.url().includes(hub.api.birdRows) || r.request().method() !== "POST") return false;
+          try {
+            const body = JSON.parse(r.request().postData() || "{}");
+            return body?.table_name === "invoice_reconciliation"
+              && body?.data?.action === hub.api.markPaidAction
+              && Number(body?.context_data?.invoice_id) === ids[0];
+          } catch {
+            return false;
+          }
+        }, { timeout: hub.timeouts.ui }),
         rh.markPaidButton(mp.confirm).click(),
       ]);
       expect(res.status(), "FAIL: payment API must return 200").toBe(200);
       const body = await res.json();
       await rh.expectToast(mp.toastTitle, fillTemplate(mp.toastMessage, { invoiceNumber: body.invoiceNumber }));
       const sent = JSON.parse(res.request().postData());
-      Logger.info(`Payment sent: $${sent.paidAmount} on ${sent.paymentDate}, ref ${sent.referenceNumber} -> success ${body.success}`);
+      const payment = sent.data || {};
+      Logger.info(`Payment sent: $${payment.paidAmount} on ${payment.paymentDate}, ref ${payment.referenceNumber} -> success ${body.success}`);
       expect(body.success, "FAIL: payment API success").toBe(true);
       expect(body.invoiceNumber, "FAIL: payment API invoice number").toBe(row.invoice_number);
-      expect(sent.paidAmount, "FAIL: sent amount").toBe(hub.newInvoice.amount);
-      expect(sent.paymentDate, "FAIL: sent payment date must be the past date picked").toBe(paymentDate.iso);
-      expect(sent.referenceNumber, "FAIL: sent reference").toBe(reference);
-      expect(sent.remarks, "FAIL: sent remarks").toBe(mp.remarks);
+      expect(payment.paidAmount, "FAIL: sent amount").toBe(hub.newInvoice.amount);
+      expect(payment.paymentDate, "FAIL: sent payment date must be the past date picked").toBe(paymentDate.iso);
+      expect(payment.referenceNumber, "FAIL: sent reference").toBe(reference);
+      expect(payment.remarks, "FAIL: sent remarks").toBe(mp.remarks);
       await rh.expectMarkPaidClosed();
       await rh.search(title);
       await rh.expectGridRowCount(0, "FAIL: a paid invoice must leave the hub");
@@ -874,18 +911,18 @@ test.describe("Reconciliation Hub", () => {
       await rh.expectGridRowCount(count, "FAIL: both new invoices must be in the hub");
       await rh.headerCheckbox.check({ force: true });
       await rh.openBulkArchive();
-      await expect(rh.bulkDialog, "FAIL: bulk message").toContainText(rh.bulkMessage(count));
+      await rh.expectBulkArchiveWarnings(await rh.getGridRows());
       const [res] = await Promise.all([
-        page.waitForResponse(r => r.url().endsWith(hub.api.reconciliation) && r.request().method() === "DELETE", { timeout: hub.timeouts.ui }),
+        page.waitForResponse(r => r.url().includes(hub.api.bulkDelete) && r.request().method() === "POST", { timeout: hub.timeouts.ui }),
         rh.bulkDialog.getByRole("button", { name: b.confirm, exact: true }).click(),
       ]);
       expect(res.status(), "FAIL: archive API must return 200").toBe(200);
       const body = await res.json();
       await rh.expectToast(b.toastTitle, rh.bulkToast(count));
       const sent = JSON.parse(res.request().postData());
-      Logger.info(`Archive sent ids ${sent.invoice_ids.join(", ")} -> archived ${body.archived}`);
-      expect([...sent.invoice_ids].sort(), "FAIL: archive must send both ids").toEqual([...ids].sort());
-      expect(body.archived, "FAIL: archived count").toBe(count);
+      Logger.info(`Archive sent ids ${sent.row_ids.join(", ")} -> deleted ${body.deleted}`);
+      expect([...sent.row_ids].sort(), "FAIL: archive must send both ids").toEqual([...ids].sort());
+      expect(body.deleted, "FAIL: archived count").toBe(count);
       await rh.search(title);
       await rh.expectGridRowCount(0, "FAIL: archived invoices must leave the default view");
       await rh.expectToolbarActive(true, "FAIL: toolbar back after archiving");
@@ -902,7 +939,10 @@ test.describe("Reconciliation Hub", () => {
       await rh.expectGridRowCount(count, "FAIL: both must show as archived");
       expect((await rh.getGridRows()).every(r => r.is_archived === true), "FAIL: rows must be archived").toBe(true);
       expect(await rh.rowCheckboxes.evaluateAll(cs => cs.length > 0 && cs.every(c => c.disabled)), "FAIL: archived rows not selectable").toBe(true);
-      await expect(rh.allRowActionButtons, "FAIL: archived rows offer no actions").toHaveCount(0);
+      // App PR #1614: the hub hides its own actions on archived rows; only the grid's Delete stays, and the server
+      // refuses it ("No active invoices found to archive for the selected rows.", Close only; verified live 2026-12-08).
+      await expect(rh.allRowActionButtons, "FAIL: archived rows offer only Delete").toHaveCount(count);
+      await expect(rh.rowAction("delete"), "FAIL: one Delete per archived row").toHaveCount(count);
       Logger.success(`Invoices ${ids.join(", ")} (job ${jobId}) archived`);
     });
   });
@@ -929,9 +969,10 @@ test.describe("Reconciliation Hub", () => {
       await rh.search(title);
       await rh.expectGridRowCount(1, "FAIL: the approved invoice must be in the hub");
       expect((await rh.getGridRows())[0].payment_status, "FAIL: empty payment status").toBeNull();
-      await expect(rh.allRowActionButtons, "FAIL: exactly View Invoice and Mark as Paid").toHaveCount(hub.rowActions.emptyStatusActionCount);
+      await expect(rh.allRowActionButtons, "FAIL: exactly View Invoice, Mark as Paid and Delete").toHaveCount(hub.rowActions.emptyStatusActionCount);
       await expect(rh.viewInvoiceButtons).toHaveCount(1);
       await expect(rh.markAsPaidButtons).toHaveCount(1);
+      await expect(rh.rowAction("delete")).toHaveCount(1);
       Logger.success(`Approved invoice #${created.ids[0]} is listed`);
     });
 

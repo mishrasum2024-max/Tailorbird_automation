@@ -256,6 +256,8 @@ class ReconciliationHubPage {
 
   async tooltipFor(locator) {
     await this.page.mouse.move(0, 0);
+    // The previous button's tooltip lingers while it closes; hovering too early reads its text.
+    await expect(this.tooltip, "FAIL: the previous tooltip must close").toHaveCount(0, { timeout: T.ui });
     await locator.hover();
     await expect(this.tooltip, "FAIL: a tooltip must appear on hover").toBeVisible({ timeout: T.ui });
     const text = (await this.tooltip.innerText()).trim();
@@ -481,6 +483,16 @@ class ReconciliationHubPage {
     await expect(this.tableSettings, "FAIL: Table settings must open").toBeVisible({ timeout: T.ui });
   }
 
+  // After a save, reopening the drawer reloads the column names; typing before that returns gets overwritten.
+  async openTableSettingsAfterSave() {
+    const reloaded = this.page
+      .waitForResponse(r => r.url().includes(hub.api.viewConfig) && r.url().includes("labels=1") && r.request().method() === "GET", { timeout: 5000 })
+      .then(r => r.finished())
+      .catch(() => Logger.info("No column-name reload seen after opening Table settings"));
+    await this.openTableSettings();
+    await reloaded;
+  }
+
   async closeTableSettings() {
     await this.tsButton(hub.tableSettings.close).click();
     await expect(this.tableSettings, "FAIL: Table settings must close").toBeHidden({ timeout: T.ui });
@@ -518,8 +530,10 @@ class ReconciliationHubPage {
     await expect(this.viewSaveIcon, "FAIL: save-view must be disabled while the name is empty").toBeDisabled();
     await this.viewNameInput.fill(name);
     await expect(this.viewSaveIcon, "FAIL: save-view must enable after typing a name").toBeEnabled();
+    // Applying a filter also PUTs this config; wait for the request that carries the new view.
+    const isViewSave = r => this._apiMatch(hub.api.viewConfig, "PUT")(r) && (r.request().postData() || "").includes(name);
     const [res] = await Promise.all([
-      this.page.waitForResponse(this._apiMatch(hub.api.viewConfig, "PUT"), { timeout: T.ui }),
+      this.page.waitForResponse(isViewSave, { timeout: T.ui }),
       this.viewSaveIcon.click(),
     ]);
     expect(res.status(), "FAIL: saving the view must return 200").toBe(200);
@@ -571,9 +585,22 @@ class ReconciliationHubPage {
     await expect(this.bulkDialog, "FAIL: bulk Archive confirmation must open").toBeVisible({ timeout: T.ui });
   }
 
-  bulkMessage(count) {
+  // App PR #1614: the archive confirm lists one warning per invoice, labelled as the server labels it (invoice number, else #id).
+  bulkWarning(row) {
+    const number = typeof row.invoice_number === "string" ? row.invoice_number.trim() : "";
+    return fillTemplate(hub.bulkArchive.itemWarning, { invoiceNumber: number || `#${row.id}` });
+  }
+
+  // The archive confirm must name exactly these grid rows, in any order (a contract-amount warning may follow them).
+  async expectBulkArchiveWarnings(rows) {
     const b = hub.bulkArchive;
-    return fillTemplate(count === 1 ? b.messageSingular : b.messagePlural, { count });
+    await expect(this.bulkDialog.getByText(b.warningsHeading, { exact: true }), "FAIL: archive warnings must show").toBeVisible({ timeout: T.ui });
+    for (const row of rows) {
+      await expect(this.bulkDialog.getByText(this.bulkWarning(row), { exact: true }), `FAIL: archive confirm must name invoice #${row.id}`).toBeVisible({ timeout: T.ui });
+    }
+    const [head, tail] = b.itemWarning.split("{invoiceNumber}").map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    await expect(this.bulkDialog.getByText(new RegExp(`^${head}.+${tail}$`)), `FAIL: archive confirm must list exactly ${rows.length} invoice(s)`).toHaveCount(rows.length);
+    Logger.info(`Archive confirm names ${rows.length} invoice(s)`);
   }
 
   bulkToast(count) {
@@ -865,16 +892,16 @@ class ReconciliationHubPage {
     if (!rows.length) return 0;
     await this.headerCheckbox.check({ force: true });
     await this.openBulkArchive();
-    await expect(this.bulkDialog, "FAIL: bulk archive message").toContainText(this.bulkMessage(rows.length));
+    await this.expectBulkArchiveWarnings(rows);
     const [res] = await Promise.all([
-      this.page.waitForResponse(r => r.url().endsWith(hub.api.reconciliation) && r.request().method() === "DELETE", { timeout: T.ui }),
+      this.page.waitForResponse(r => r.url().includes(hub.api.bulkDelete) && r.request().method() === "POST", { timeout: T.ui }),
       healingLocator(L.namedButtonStrategies(this.bulkDialog, hub.bulkArchive.confirm)).click(),
     ]);
     expect(res.status(), "FAIL: bulk archive must return 200").toBe(200);
-    const { archived } = await res.json();
-    expect(archived, "FAIL: archived count must equal the selected rows").toBe(rows.length);
-    await this.expectToast(hub.bulkArchive.toastTitle, this.bulkToast(archived));
-    return archived;
+    const { deleted } = await res.json();
+    expect(deleted, "FAIL: archived count must equal the selected rows").toBe(rows.length);
+    await this.expectToast(hub.bulkArchive.toastTitle, this.bulkToast(deleted));
+    return deleted;
   }
 }
 

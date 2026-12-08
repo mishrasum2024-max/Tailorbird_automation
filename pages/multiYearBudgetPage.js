@@ -925,4 +925,65 @@ exports.MultiYearBudgetJob = class MultiYearBudgetJob {
     });
     Logger.success(`History log entry containing "${text}" verified`);
   }
+
+  /**
+   * Added 2026-12-08 (insert-only) for TC406. CI run 1145 failed in _headerForYear() with
+   * "Bounding box not available for year label: 2028".
+   * MCP-verified on the CI property (TC26_MYBProp_1796646422395, 1280x720, 8 fresh loads):
+   * - In about half of the loads 2028 is already mounted when the grid first renders. Then
+   *   scrollIntoViewIfNeeded() makes revo-grid unmount the 2028 column about 70 ms later and
+   *   it does not come back by itself: boundingBox() returns null, or the scroll fails with
+   *   "Element is not attached to the DOM".
+   * - When _ensureYearMountedInGrid()'s scrollLeft sweep mounts the column instead, one scroll
+   *   brings it to a steady spot and a further scrollIntoViewIfNeeded() leaves it there.
+   * This mounts the year, scrolls it into view and checks that the header holds still across a
+   * second scroll; if the column was unmounted it mounts it again (up to 3 tries). Afterwards
+   * _headerForYear()'s own scroll leaves the header in place (8 of 8 loads, MCP-verified).
+   * Never throws: if the header never holds still, the normal lookup runs as before.
+   */
+  async settleYearHeaderInView(year) {
+    // .first(): the same single year-group header _headerForYear() uses.
+    const yearLabel = this._yearGroupHeader(year).first();
+    const sampleBox = async () => {
+      const box = await yearLabel
+        .boundingBox({ timeout: 1000 })
+        .catch(() => null);
+      return box
+        ? `${Math.round(box.x)}:${Math.round(box.y)}:${Math.round(box.width)}`
+        : null;
+    };
+    // Two equal samples 250 ms apart mean the header is mounted and not moving.
+    const waitForSteadyBox = async () => {
+      let previous = null;
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        const current = await sampleBox();
+        if (current !== null && current === previous) return current;
+        previous = current;
+        await this.page.waitForTimeout(250);
+      }
+      return null;
+    };
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await this._ensureYearMountedInGrid(year);
+      await yearLabel.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+      const steadyBox = await waitForSteadyBox();
+      if (steadyBox) {
+        // The same scroll _headerForYear() makes next: it must leave the header where it is.
+        await yearLabel
+          .scrollIntoViewIfNeeded({ timeout: 5000 })
+          .catch(() => {});
+        if ((await waitForSteadyBox()) === steadyBox) {
+          Logger.success(`Year ${year} header is steady in view (${steadyBox})`);
+          return;
+        }
+      }
+      Logger.info(
+        `Year ${year} header moved or was unmounted after scrolling it into view; mounting it again (${attempt}/3)`
+      );
+    }
+    Logger.info(
+      `Year ${year} header did not hold still after 3 tries; continuing with the normal lookup`
+    );
+  }
 };

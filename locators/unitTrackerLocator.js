@@ -570,3 +570,26 @@ module.exports = {
   dialogStrategies,
   toastStrategies,
 };
+
+// Added 2026-12-07 (insert-only) — FEAT-1407 (TC625–TC634). MCP-verified live 2026-12-07 (owner session,
+// Test Property 2_The Westerham, headed browser): each card is a <div> holding two <p>s — the count
+// ("72", bold) and its label ("Units Currently in Program"); while loading, the count <p> is a Mantine
+// Skeleton. The card is the innermost <div> that holds the label; the count is the <p> in it whose whole
+// text is a number. No role/label/test id exists on the card, so the div is the container of last resort.
+function metricCardValueStrategies(page, label) {
+  const labelText = page.getByText(label, { exact: true });
+  const card = page
+    .getByRole("main")
+    .locator("div")
+    .filter({ has: labelText })
+    .filter({ hasNot: page.locator("div").filter({ has: labelText }) });
+  return [
+    { name: "card(label) >> text(number only)", locator: card.getByText(/^\d[\d,]*$/) },
+    {
+      name: "card(label) >> role:paragraph(number only)",
+      locator: card.getByRole("paragraph").filter({ hasText: /^\d[\d,]*$/ }),
+    },
+  ];
+}
+
+module.exports.metricCardValueStrategies = metricCardValueStrategies;

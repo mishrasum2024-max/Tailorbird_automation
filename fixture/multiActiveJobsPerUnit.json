@@ -1,0 +1,33 @@
+{
+  "_comment": "FEAT-1407 Support Multiple Active Jobs per Unit (TC625-TC634). MCP-verified live 2026-12-07 on beta (owner session, QA Automations Org_2026). Jobs A/B are the Westerham Unit Interior jobs no other suite changes; job C (3906) is only opened read-only (its Release dialog is closed, never submitted). Job A (#3907) has the scopes Bid 1-Bid 4, so TC631 re-releases a unit there to add a scope. Each test uses its own units (unit numbers must not be part of a job ID: Unit Tracker search also matches job IDs, so '906' hits every unit with a job #3906 row — run-verified 2026-12-07), which are clean (Not in Reno in every job, API-checked 2026-12-07) and are put back to Not in Reno at the start and end of the test. Jobs are opened by their ID because the title 'Automation Job' (3827) is also part of 3828's title. rollupUiAvoidUnits: units other suites change (TC18 101-107, TC501 106, TC564 101) plus this file's units — TC633 picks its read-only UI unit outside them.",
+  "propertyName": "Test Property 2_The Westerham",
+  "jobA": { "id": 3907, "title": "FP type testing" },
+  "jobB": { "id": 3827, "title": "Automation Job" },
+  "jobC": { "id": 3906, "title": "june11 FP type practice" },
+  "units": {
+    "tc625": ["606", "607"],
+    "tc625Search": "60",
+    "tc626": "806",
+    "tc627": "807",
+    "tc628": "706",
+    "tc629": "707",
+    "tc630": ["506", "507"],
+    "tc630Search": "50",
+    "tc631": "512",
+    "tc632": "501"
+  },
+  "rollupUiAvoidUnits": ["101", "102", "103", "104", "105", "106", "107", "606", "607", "806", "807", "706", "707", "506", "507", "512", "501"],
+  "otherJobNotePrefix": "Also in renovation under Job #",
+  "viewJobLink": "View job",
+  "releaseErrorToast": "Failed to release units",
+  "notInReno": "Not in Reno",
+  "released": "Released",
+  "inProgress": "In Progress",
+  "completed": "Completed",
+  "statusPriority": ["In Progress", "Released", "Completed", "Not in Reno"],
+  "inProgramStatuses": ["In Progress", "Released", "Completed"],
+  "statusColumn": "Status",
+  "metricLabelUnitCount": "Property Unit Count",
+  "metricLabelInProgram": "Units Currently in Program",
+  "metricLabelInProgress": "Units in Progress"
+}

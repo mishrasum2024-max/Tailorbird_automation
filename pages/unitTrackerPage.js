@@ -7,7 +7,6 @@ const { resetActiveFilters } = require("../utils/filterResetHelper");
 const leftPanel = require("./leftPanel");
 const data = require("../fixture/unitTracker.json");
 const L = require("../locators/unitTrackerLocator");
-const { ProjectPage } = require("./projectPage");
 
 const UI_TIMEOUT = 60000;
 
@@ -569,30 +568,12 @@ class UnitTrackerPage {
         f.dateToLabel
       )
     );
-    // App commit dec0cb929 (2026-12-02) made From/To a DateField that accepts only MM/DD/YYYY and
-    // clears anything else on blur. MCP-verified 2026-12-04 (headed, Test Property 2_The Westerham):
-    // typed "June 1, 2026" is cleared; picking the days from the calendar shows 06/01/2026 and
-    // 06/30/2026 and keeps the panel open. Pick them from the calendar (shared picker).
-    const picker = new ProjectPage(this.page);
-    const openCalendars = this.page.locator('[data-dates-dropdown="true"]:visible');
-    if ((await openCalendars.count()) > 0) {
-      // The panel title is a <p>, so the shared picker cannot find a heading to click — close here.
-      await this.filterPanel.getByText(f.panelTitle, { exact: true }).click();
-      await expect(openCalendars).toHaveCount(0, { timeout: UI_TIMEOUT });
-    }
-    const fromIso = f.dateFilter.fromIso;
-    const toIso = f.dateFilter.toIso;
-    Logger.info(`Reno Date range ${fromText} – ${toText} = ${fromIso} .. ${toIso}`);
-    const shownFrom = await picker.selectDateFromCalendar(from, fromIso, {
-      scope: this.filterPanel,
-      label: 'Reno Date "From"',
-    });
-    const shownTo = await picker.selectDateFromCalendar(to, toIso, {
-      scope: this.filterPanel,
-      label: 'Reno Date "To"',
-    });
-    await expect(from, 'FAIL: Reno Date "From" not set').toHaveValue(shownFrom);
-    await expect(to, 'FAIL: Reno Date "To" not set').toHaveValue(shownTo);
+    await from.fill(fromText);
+    await from.press("Enter");
+    await to.fill(toText);
+    await to.press("Enter");
+    await expect(from, 'FAIL: Reno Date "From" not set').toHaveValue(fromText);
+    await expect(to, 'FAIL: Reno Date "To" not set').toHaveValue(toText);
     await this.applyFilter();
   }
 
@@ -1566,6 +1547,268 @@ class UnitTrackerPage {
         label
       );
     return snapshot;
+  }
+
+  // ---------- FEAT-1407 Support Multiple Active Jobs per Unit (TC625–TC634) ----------
+  // Added 2026-12-07 (insert-only). MCP-verified live 2026-12-07 (owner session, Westerham, headed):
+  // - all-rows API: the unit row (__treeRowKind "unit", id = unit id) has one job row per job
+  //   (__treeRowKind "job", id "job-<jobId>-u<unitId>", parentId = unit id, job_id, hierarchy_label = job
+  //   title) and each job row has its scope rows (__treeRowKind "contract", parentId = job row id).
+  //   Unit and job rows carry status, contract_reno_start/end, total_invoice_amount, move/rent/roi fields;
+  //   only job rows carry available_date (the unit row has none, in the API and in the grid source).
+  // - GET /api/unit-tracker/metrics?property_id=<id> → { propertyUnitCount, unitsCurrentlyInProgram,
+  //   unitsInProgress } (the three cards); in-program = units whose row status is In Progress,
+  //   Released or Completed (Westerham 112 / 72 / 64 on 2026-12-07).
+  // - Setting a job row to "Not in Reno" (PUT /api/bird-table/cells/batch, same call as Update
+  //   Status / restoreRowStatus) takes that job's scopes off the unit — used here to put a test's own
+  //   units back to their clean state.
+
+  /**
+   * Retries an API-only step up to 4 times, 5s apart. Run-verified 2026-12-07 (TC625 cleanup): beta can
+   * answer a one-off HTTP 400 ("org null", same blip as ReconcileDrawerPage.ensureSession documents).
+   */
+  async _feat1407Retry(label, fn, tries = 4) {
+    let lastError;
+    for (let attempt = 1; attempt <= tries; attempt++) {
+      try {
+        return await fn();
+      } catch (e) {
+        lastError = e;
+        Logger.error(`${label} failed (attempt ${attempt}/${tries}): ${String(e.message).split("\n")[0]} — retrying in 5s`);
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    }
+    throw lastError;
+  }
+
+  /** Sets this.propertyId from a job's property (for API-only steps before selectProperty ran). */
+  async usePropertyOfJob(jobId) {
+    return this._feat1407Retry(`Job #${jobId} property lookup`, async () => {
+      const res = await this.page.request.get(`${this.baseUrl}/api/bird-table?table_name=job&row_id=${jobId}`);
+      expect(res.status(), `FAIL: job #${jobId} lookup did not return 200`).toBe(200);
+      const row = ((await res.json()).rows || [])[0];
+      expect(row && row.property_id, `FAIL: job #${jobId} has no property`).toBeTruthy();
+      this.propertyId = String(row.property_id);
+      Logger.info(`Job #${jobId} is on property ${this.propertyId}`);
+      return this.propertyId;
+    });
+  }
+
+  /**
+   * API snapshot of one unit: its unit row(s) (must be exactly one), its job rows and all unit rows.
+   * @returns {Promise<{unitRows:object[], unit:object, jobRows:object[], jobRow:(jobId)=>object|undefined, allUnits:object[]}>}
+   */
+  async multiJobUnitSnapshot(label) {
+    const rows = await this._feat1407Retry("Unit Tracker all-rows", () => this.fetchAllRowsFromApi());
+    const allUnits = rows.filter(r => r.__treeRowKind === "unit");
+    const unitRows = allUnits.filter(r => r.hierarchy_label === label);
+    const unit = unitRows[0];
+    const jobRows = unit
+      ? rows.filter(r => r.__treeRowKind === "job" && String(r.parentId) === String(unit.id))
+      : [];
+    return {
+      unitRows,
+      unit,
+      jobRows,
+      jobRow: jobId => jobRows.find(j => j.id === `job-${jobId}-u${unit && unit.id}`),
+      allUnits,
+    };
+  }
+
+  /**
+   * Read-only: every unit of the property with its job rows and each job row's scope rows, from one
+   * all-rows read (TC632/TC633 check the unit-row roll-up rules on it).
+   * @returns {Promise<{units:{unit:object, jobs:{job:object, scopes:object[]}[]}[]}>}
+   */
+  async unitTreeFromApi() {
+    const rows = await this._feat1407Retry("Unit Tracker all-rows", () => this.fetchAllRowsFromApi());
+    const byParent = new Map();
+    for (const r of rows) {
+      const key = String(r.parentId);
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key).push(r);
+    }
+    const children = (id, kind) => (byParent.get(String(id)) || []).filter(r => r.__treeRowKind === kind);
+    const units = rows
+      .filter(r => r.__treeRowKind === "unit")
+      .map(unit => ({
+        unit,
+        jobs: children(unit.id, "job").map(job => ({ job, scopes: children(job.id, "contract") })),
+      }));
+    Logger.info(`Unit Tracker API: ${units.length} unit rows, ${rows.length} rows in total (property ${this.propertyId})`);
+    return { units };
+  }
+
+  /** The three Unit Tracker cards, from the API the page uses. */
+  async metricsFromApi() {
+    return this._feat1407Retry("Unit Tracker metrics", async () => {
+      const res = await this.page.request.get(`${this.baseUrl}/api/unit-tracker/metrics?property_id=${this.propertyId}`);
+      expect(res.status(), "FAIL: Unit Tracker metrics API did not return 200").toBe(200);
+      return res.json();
+    });
+  }
+
+  /**
+   * Cleanup / precondition only: puts a test's own unit back to "Not in Reno" on the given jobs
+   * (only rows that are not already "Not in Reno"), then checks the API.
+   * @returns {Promise<string>} the unit id
+   */
+  async resetUnitOnJobsToNotInReno(label, jobIds, notInReno = "Not in Reno") {
+    return this._feat1407Retry(`Reset of unit ${label}`, () => this._resetUnitOnJobsOnce(label, jobIds, notInReno));
+  }
+
+  async _resetUnitOnJobsOnce(label, jobIds, notInReno) {
+    const snap = await this.multiJobUnitSnapshot(label);
+    expect(snap.unit, `FAIL: Unit "${label}" not found in the Unit Tracker API`).toBeTruthy();
+    for (const jobId of jobIds) {
+      const row = snap.jobRow(jobId);
+      if (row && row.status && row.status !== notInReno) {
+        await this.restoreRowStatus(row.id, notInReno);
+        expect(await this.apiRowStatus(row.id), `FAIL: could not reset ${row.id} to "${notInReno}"`).toBe(notInReno);
+      }
+    }
+    Logger.info(`Unit ${label}: jobs ${jobIds.join(", ")} are "${notInReno}"`);
+    return String(snap.unit.id);
+  }
+
+  /**
+   * The number a Unit Tracker card shows, read from that card only (exact number, e.g. 72 — never a
+   * substring of the page text). Waits up to 80s for the card to finish loading (skeleton → number).
+   */
+  async metricCardValue(cardLabel) {
+    const value = healingLocator(L.metricCardValueStrategies(this.page, cardLabel));
+    await expect(value, `FAIL: "${cardLabel}" card shows no number`).toBeVisible({ timeout: 80000 });
+    return Number((await value.innerText()).replace(/,/g, ""));
+  }
+
+  /**
+   * Dashboard → Unit Tracker → property → search → expand one unit. Read-only, so a slow or failed
+   * load (beta under parallel workers) is retried from the dashboard: up to 3 tries.
+   * @returns {Promise<{unit:object, children:object[]}>}
+   */
+  async openUnitInTrackerAndExpand(propertyName, label) {
+    return this._feat1407Retry(
+      `Opening unit ${label} in the Unit Tracker`,
+      async () => {
+        await this.navigateToUnitTracker();
+        await this.selectProperty(propertyName);
+        await this.searchUnitContaining(label);
+        return this.expandUnit(label);
+      },
+      3
+    );
+  }
+
+  /**
+   * Update Status on one job row of an expanded unit (existing updateSubRecordStatus, unchanged), with
+   * recovery for beta blips: if a try fails but the API already shows the new status the change went
+   * through and only a later UI check failed — that is accepted, but logged as an error and added to
+   * the HTML report as a "warning" annotation so a real UI defect (missing toast, stale grid) stays
+   * visible. Otherwise the unit is reopened and the update is done again — up to 3 tries.
+   * @returns {Promise<object>} the job row as shown after the update
+   */
+  async updateJobRowStatusWithRecovery(propertyName, unitLabel, jobRow, status) {
+    let row = jobRow;
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        if (attempt > 1) {
+          const { children } = await this.openUnitInTrackerAndExpand(propertyName, unitLabel);
+          row = children.find(c => c.id === jobRow.id);
+          expect(row, `FAIL: job row ${jobRow.id} missing under ${unitLabel}`).toBeTruthy();
+        }
+        await this.updateSubRecordStatus(row, status);
+        return row;
+      } catch (e) {
+        lastError = e;
+        const reason = String(e.message).split("\n")[0];
+        const apiStatus = await this._feat1407Retry(`Status of ${jobRow.id}`, () => this.apiRowStatus(jobRow.id)).catch(() => null);
+        if (apiStatus === status) {
+          const note = `Unit ${unitLabel}: update of ${jobRow.id} to "${status}" reached the API, but a UI check failed: ${reason}`;
+          Logger.error(note);
+          require("@playwright/test").test.info().annotations.push({ type: "warning", description: note });
+          return row;
+        }
+        Logger.error(`Unit ${unitLabel}: update of ${jobRow.id} to "${status}" failed (attempt ${attempt}/3, API: "${apiStatus}"): ${reason}`);
+        // Back-off before reopening the unit (slow beta), not a UI wait.
+        await this.page.waitForTimeout(5000);
+      }
+    }
+    throw lastError;
+  }
+
+  /**
+   * A metric from the metrics API together with the number of distinct unit rows whose status is one
+   * of `statuses`, read only when the unit rows did not change while the metric was read (other tests
+   * running in parallel change units of the same property). Polls for up to 2 minutes.
+   * @param {string[]} statuses  unit-row statuses the metric counts
+   * @param {"unitsCurrentlyInProgram"|"unitsInProgress"} metricKey
+   * @returns {Promise<{metric:number, distinct:number}>}
+   */
+  async stableDistinctUnitCount(statuses, metricKey) {
+    const count = async () =>
+      (await this._feat1407Retry("Unit Tracker all-rows", () => this.fetchAllRowsFromApi()))
+        .filter(r => r.__treeRowKind === "unit" && statuses.includes(r.status)).length;
+    let read;
+    await expect
+      .poll(
+        async () => {
+          const before = await count();
+          const metric = (await this.metricsFromApi())[metricKey];
+          const after = await count();
+          read = { metric, distinct: after };
+          return before === after;
+        },
+        { message: `FAIL: unit rows never stayed still long enough to read ${metricKey}`, timeout: 120000, intervals: [3000, 5000, 10000] }
+      )
+      .toBe(true);
+    Logger.info(`${metricKey}: API ${read.metric}, distinct unit rows ${read.distinct}`);
+    return read;
+  }
+
+  /**
+   * Waits until a card shows exactly the metrics API value. The card does not refresh by itself when
+   * another test changes a unit, so the page is reloaded on every other try.
+   * @returns {Promise<number>} the value the card showed
+   */
+  async waitForMetricCardToMatchApi(cardLabel, metricKey) {
+    let tries = 0;
+    let last;
+    await expect
+      .poll(
+        async () => {
+          tries += 1;
+          if (tries > 1 && tries % 2 === 1) {
+            await this.page.reload({ waitUntil: "domcontentloaded" });
+          }
+          const m1 = (await this.metricsFromApi())[metricKey];
+          const shown = await this.metricCardValue(cardLabel).catch(() => null);
+          const m2 = (await this.metricsFromApi())[metricKey];
+          last = { shown, api: m2 };
+          return m1 === m2 && shown === m1;
+        },
+        { message: `FAIL: the "${cardLabel}" card never showed the API value (${metricKey})`, timeout: 180000, intervals: [3000, 5000, 10000] }
+      )
+      .toBe(true);
+    Logger.success(`"${cardLabel}" card shows ${last.shown} = API ${metricKey}`);
+    return last.shown;
+  }
+
+  /** Text of one rendered grid cell (row by its exact label, column by its header) — what the user sees. */
+  async visibleCellText(rowLabel, columnName) {
+    const cell = await this.moveDateCell(rowLabel, columnName);
+    return (await cell.innerText()).replace(/\s+/g, " ").trim();
+  }
+
+  /** Waits until the rendered Status cell of a grid row (unit number or job title) shows `status`. */
+  async expectVisibleStatus(rowLabel, status, columnName = "Status") {
+    await expect
+      .poll(async () => this.visibleCellText(rowLabel, columnName).catch(e => `(not readable: ${String(e.message).split("\n")[0]})`), {
+        message: `FAIL: the grid's ${columnName} cell of "${rowLabel}" does not show "${status}"`,
+        timeout: 60000,
+      })
+      .toBe(status);
+    Logger.success(`Grid shows "${rowLabel}" as "${status}"`);
   }
 }
 

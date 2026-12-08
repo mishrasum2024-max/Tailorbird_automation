@@ -5,7 +5,6 @@ const { Logger } = require("../utils/logger");
 const { bidLocators } = require("../locators/bidLocator");
 const leftPanel = require("./leftPanel");
 const { forceGridFullWidth } = require("../utils/columnResizeHelper");
-const { ProjectPage } = require("./projectPage");
 
 const DOWNLOADS_DIR = path.join(process.cwd(), "downloads");
 
@@ -178,14 +177,11 @@ class BidPage {
     await loc.priceByInput.click();
     await loc.dropdownOptionFuzzy(data.priceBy).click();
 
-    // App commit dec0cb929 (2026-12-02) made Bid Due Date a DateField (MM/DD/YYYY only, fixOnBlur):
-    // MCP-verified 2026-12-04 (headed) — typed "2026-12-31" is cleared on blur, so the bid saved
-    // without a due date. Pick it from the calendar instead (same shared picker as the job dates).
-    await new ProjectPage(this.page).selectDateFromCalendar(
-      loc.bidDueDateInput,
-      data.bidDueDate,
-      { scope: loc.createBidDialog.last(), label: "Bid Due Date" }
-    );
+    await loc.bidDueDateInput.fill(data.bidDueDate);
+    // MCP-verified live (2026-09-01): the due-date field is a masked/calendar-backed input
+    // that only commits its parsed value on blur — without this, the field can silently
+    // save as blank ("-") even though fill() visibly populated the text.
+    await loc.bidDueDateInput.press("Tab");
 
     Logger.step("Submitting Create Bid form...");
     await loc.submitBidButton.click();
@@ -288,12 +284,8 @@ class BidPage {
     await expect(loc.editSaveChangesBtn).toBeDisabled();
     Logger.info('"Save Changes" correctly disabled before any edit');
 
-    // dec0cb929: typed YYYY-MM-DD is rejected by the DateField — pick it from the calendar.
-    await new ProjectPage(this.page).selectDateFromCalendar(
-      loc.editBidDueDateInput,
-      newDueDate,
-      { scope: loc.editBidDialog, label: "Edit Bid Due Date" }
-    );
+    await loc.editBidDueDateInput.fill(newDueDate);
+    await this.page.waitForTimeout(300);
     await expect(loc.editSaveChangesBtn).toBeEnabled();
     Logger.info('"Save Changes" enabled after due date filled');
 

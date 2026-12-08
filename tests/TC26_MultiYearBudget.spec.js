@@ -379,6 +379,10 @@ test.describe.serial('Multi-Year Budget', () => {
         await mybJob.selectPropertyByName(propertyName);
 
         const targetYear = 2028;
+        // Added 2026-12-08 (insert-only): CI run 1145 failed here with "Bounding box not available for
+        // year label: 2028". Hold the 2028 header still in view first, so the lookup below does not
+        // scroll (and unmount) that column again. MCP-verified, see settleYearHeaderInView().
+        await mybJob.settleYearHeaderInView(targetYear);
         await mybJob.openEditPlannedBudgetDialog(budgetItemName, targetYear);
         const options = await mybJob.getReallocateFromOptionTexts();
         expect(options.length, 'The "Reallocate from" list must offer at least one source year').toBeGreaterThan(0);

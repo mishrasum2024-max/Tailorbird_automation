@@ -295,3 +295,85 @@ function unitInteriorElementStrategies(page) {
 }
 
 module.exports = { unitInteriorLocators, unitInteriorElementStrategies };
+
+// Added 2026-12-07 (insert-only) — FEAT-1407 Support Multiple Active Jobs per Unit (TC625–TC634).
+// MCP-verified live 2026-12-07 (owner session, Westerham jobs 3907 / 3827 / 3906, headed browser):
+// - The Release dialog has NO accessible name (no aria-labelledby); its title is a <p> "Release Units
+//   with Scopes", so the dialog is matched by that title text.
+// - Its table has one column header per scope of the job ("Units", "Bid 1" … "Bid 4" on #3907) and one
+//   row per selected unit. Every unit row has one checkbox per scope, named exactly "<unit> — <scope>".
+//   A scope the unit already has in this job is NOT pre-ticked.
+// - A unit that is in renovation under another job shows, in its unit cell, a <p> (role paragraph)
+//   "Also in renovation under Job #<id> (<status>) · " holding a link "View job" (href /jobs/<id>).
+//   The dialog never lists the job it belongs to.
+// - Jobs listing: the only textbox in <main>, placeholder and accessible name "Search...".
+// Every strategy is scoped to the open dialog and its unit row; names are exact.
+const FEAT1407_RELEASE_DIALOG_TITLE = 'Release Units with Scopes';
+
+function multiActiveJobsStrategies(page) {
+    const dialog = page.getByRole('dialog').filter({ has: page.getByText(FEAT1407_RELEASE_DIALOG_TITLE, { exact: true }) });
+    return {
+        /** The Release dialog itself (matched by its title; the dialog has no accessible name). */
+        releaseDialog: () => [
+            { name: 'role:dialog has title text(exact)', locator: dialog },
+            { name: 'role:dialog has title paragraph', locator: page.getByRole('dialog').filter({ has: page.getByRole('paragraph').filter({ hasText: FEAT1407_RELEASE_DIALOG_TITLE }) }) },
+        ],
+        /** Scope column headers of the dialog table ("Units" is the first header and not a scope). */
+        dialogColumnHeaders: () => [
+            { name: 'role:dialog>>role:columnheader', locator: dialog.getByRole('columnheader') },
+            { name: 'role:dialog>>role:table>>role:columnheader', locator: dialog.getByRole('table').getByRole('columnheader') },
+        ],
+        /** One scope checkbox, named exactly "<unit> — <scope>". */
+        scopeCheckbox: (unit, scope) => [
+            { name: 'role:checkbox[name="<unit> — <scope>" exact]', locator: dialog.getByRole('checkbox', { name: `${unit} — ${scope}`, exact: true }) },
+            { name: 'label:"<unit> — <scope>" exact', locator: dialog.getByLabel(`${unit} — ${scope}`, { exact: true }) },
+        ],
+        /** The dialog table row of one unit, found by its checkbox of the job's first scope (exact name, so
+         *  unit 606 never matches 1606). Run-verified 2026-12-07: when a note is shown the unit cell is a bare
+         *  text node + the note <p>, so the cell text is not exactly the unit number. */
+        releaseDialogUnitRow: (unit, firstScope) => [
+            { name: 'role:row has checkbox "<unit> — <first scope>" exact', locator: dialog.getByRole('row').filter({ has: page.getByRole('checkbox', { name: `${unit} — ${firstScope}`, exact: true }) }) },
+            { name: 'role:row has label "<unit> — <first scope>" exact', locator: dialog.getByRole('row').filter({ has: page.getByLabel(`${unit} — ${firstScope}`, { exact: true }) }) },
+        ],
+        /** The "Also in renovation under Job #…" note(s) inside one unit row. */
+        otherJobNotes: (unitRow, notePrefix) => [
+            { name: 'text:note prefix in unit row', locator: unitRow.getByText(notePrefix) },
+            { name: 'role:paragraph has note prefix in unit row', locator: unitRow.getByRole('paragraph').filter({ hasText: notePrefix }) },
+        ],
+        /** The "View job" link inside one note. */
+        viewJobLink: (note, linkName) => [
+            { name: 'role:link[name=View job] exact', locator: note.getByRole('link', { name: linkName, exact: true }) },
+            { name: 'text:View job exact', locator: note.getByText(linkName, { exact: true }) },
+        ],
+        /** Every scope checkbox of the dialog table (labelled "<unit> — <scope>"); "Select all scopes" sits
+         *  outside the table and is not included. */
+        dialogScopeCheckboxes: () => [
+            { name: 'role:dialog>>role:table>>role:checkbox', locator: dialog.getByRole('table').getByRole('checkbox') },
+            { name: 'role:dialog>>role:cell>>role:checkbox', locator: dialog.getByRole('cell').getByRole('checkbox') },
+        ],
+        /** Jobs listing search box (MCP-verified: the only textbox in <main>). */
+        jobsSearchInput: () => [
+            { name: 'role:main>>role:textbox[name=Search...] exact', locator: page.getByRole('main').getByRole('textbox', { name: 'Search...', exact: true }) },
+            { name: 'role:main>>placeholder Search... exact', locator: page.getByRole('main').getByPlaceholder('Search...', { exact: true }) },
+        ],
+        /** Job ID link in the Jobs listing (exact ID text). */
+        jobIdLink: (jobId) => [
+            { name: 'role:main>>role:link[name=<id> exact]', locator: page.getByRole('main').getByRole('link', { name: String(jobId), exact: true }) },
+            { name: 'css:main a[href*=/jobs/<id>] has exact text (last-resort fallback)', locator: page.getByRole('main').locator(`a[href*="/jobs/${jobId}"]`).filter({ has: page.getByText(String(jobId), { exact: true }) }) },
+        ],
+        /** Error toast(s) the app shows when POST unit-release fails ("Error / Failed to release units").
+         *  MCP-verified 2026-12-07: it sits bottom-right over "Release with Scopes", does not auto-hide
+         *  within 20s, has one close button; the dialog stays open with its scopes still ticked. */
+        releaseErrorToasts: (text) => [
+            { name: 'role:alert has text', locator: page.getByRole('alert').filter({ hasText: text }) },
+            { name: 'css:.mantine-Notification-root has text (last-resort fallback)', locator: page.locator('.mantine-Notification-root').filter({ hasText: text }) },
+        ],
+        /** The close (x) button of one toast (MCP-verified: the toast has exactly one button). */
+        toastCloseButton: (toast) => [
+            { name: 'role:button in toast', locator: toast.getByRole('button') },
+            { name: 'css:.mantine-Notification-closeButton (last-resort fallback)', locator: toast.locator('.mantine-Notification-closeButton') },
+        ],
+    };
+}
+
+module.exports.multiActiveJobsStrategies = multiActiveJobsStrategies;

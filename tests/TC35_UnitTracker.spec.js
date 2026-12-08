@@ -641,3 +641,326 @@ test.describe("Manage Organization — Create role permissions", () => {
     });
   });
 });
+
+/**
+ * FEAT-1407 Support Multiple Active Jobs per Unit — each job on its own + unit row roll-up (TC628, TC629, TC633, TC634).
+ * Added 2026-12-07 (insert-only). MCP-verified live 2026-12-07 (owner session, Test Property 2_The Westerham):
+ * - Job A = #3907 "FP type testing", Job B = #3827 "Automation Job" — no other suite changes them, and
+ *   each test uses its own clean units (fixture/multiActiveJobsPerUnit.json), put back to "Not in Reno"
+ *   on both jobs before and after the test. TC501's unit 106 and job 3828 are never touched.
+ * - Units are released through the job's Units tab (UnitInteriorPage.releaseUnitsIntoJob); statuses are
+ *   changed with Unit Tracker → Update Status on the job row (a job-level update sets every scope of
+ *   the unit on that job), the same PUT /api/bird-table/cells/batch TC501 checks.
+ * - Unit row status rule: In Progress > Released > Completed > Not in Reno across the unit's jobs.
+ * - Job rows are matched by their id "job-<jobId>-u<unitId>", never by title.
+ * - TC633/TC634 are read-only: one all-rows read of the property, checked against the ticket's roll-up
+ *   rules. API-checked 2026-12-07: 62 of 112 Westerham units are in two or more active jobs; every
+ *   job-row invoice amount is $0 (so the invoice sum is checked, but on $0 data); only units 105–107
+ *   have job rows with Reno Start/End dates, and their unit rows show none (TC634 is red until the
+ *   date roll-up ships — same convention as TC19's agreed-red case, no test.fail). The unit row has no
+ *   Available Date in the API or the grid source, so the "Available date follows the latest end" rule
+ *   cannot be read and is not checked.
+ */
+const { UnitInteriorPage: Feat1407UnitInteriorPage } = require("../pages/unitInteriorPage");
+const feat1407 = require("../fixture/multiActiveJobsPerUnit.json");
+
+test.describe("Unit Tracker — FEAT-1407 multiple active jobs per unit", () => {
+  const A = feat1407.jobA.id;
+  const B = feat1407.jobB.id;
+  const C = feat1407.jobC.id;
+
+  /** The status the unit row must show for the given statuses (ticket rule). */
+  const expectedUnitStatus = statuses =>
+    feat1407.statusPriority.find(s => statuses.includes(s)) || feat1407.notInReno;
+
+  /** Puts the unit back to "Not in Reno" on Jobs A and B (precondition + cleanup). */
+  async function resetUnit(tracker, label) {
+    await tracker.usePropertyOfJob(A);
+    return tracker.resetUnitOnJobsToNotInReno(label, [A, B], feat1407.notInReno);
+  }
+
+  /** Cleanup that never hides a failure: logged as an error and added to the HTML report. */
+  async function cleanup(tracker, label, tag) {
+    await resetUnit(tracker, label).catch(e => {
+      const note = `[${tag}] Cleanup of unit ${label} failed — it may still be released: ${String(e.message).split("\n")[0]}`;
+      Logger.error(note);
+      test.info().annotations.push({ type: "warning", description: note });
+    });
+  }
+
+  /** The expanded job row of `jobId` under one unit (by id, never by title). */
+  const jobRowOf = (children, jobId, unitId) => children.find(c => c.id === `job-${jobId}-u${unitId}`);
+
+  /** Releases the unit into Jobs A and B, then opens it in the Unit Tracker and expands it. */
+  async function releaseIntoBothAndOpen(ui, tracker, label, unitId, tag) {
+    for (const job of [A, B]) {
+      await ui.releaseUnitsIntoJob(job, [label], label, feat1407.releaseErrorToast);
+      const s = await ui.contractUnitStateFromApi(job, unitId);
+      expect(
+        s.statuses.length > 0 && s.statuses.every(x => x === feat1407.released),
+        `FAIL: ${label} must be Released in Job #${job}, got ${s.statuses}`
+      ).toBe(true);
+    }
+    Logger.success(`[${tag}] ${label} Released in Jobs #${A} and #${B}`);
+    return tracker.openUnitInTrackerAndExpand(feat1407.propertyName, label);
+  }
+
+  test("TC628 @regression @unitTracker : FEAT-1407 Changing Job B's status never changes Job A for the same unit, and the unit row follows In Progress > Released > Completed", async ({
+    page,
+  }) => {
+    test.setTimeout(600000);
+    const ui = new Feat1407UnitInteriorPage(page);
+    const tracker = new UnitTrackerPage(page);
+    const u = feat1407.units.tc628;
+    try {
+      let unitId;
+      let rowA;
+      let rowB;
+      let aBefore;
+      await test.step(`Precondition: unit ${u} is "Not in Reno" on Jobs #${A} and #${B}`, async () => {
+        unitId = await resetUnit(tracker, u);
+      });
+      await test.step(`Release ${u} into Job A and Job B → one unit row with two Released job rows`, async () => {
+        const { unit, children } = await releaseIntoBothAndOpen(ui, tracker, u, unitId, "TC628");
+        rowA = jobRowOf(children, A, unitId);
+        rowB = jobRowOf(children, B, unitId);
+        expect(rowA, `FAIL: Job #${A} row missing under ${u}`).toBeTruthy();
+        expect(rowB, `FAIL: Job #${B} row missing under ${u}`).toBeTruthy();
+        expect(unit.status, "FAIL: unit row must be Released").toBe(feat1407.released);
+        const snap = await tracker.multiJobUnitSnapshot(u);
+        expect(snap.unitRows.length, `FAIL: ${u} must have exactly one unit row`).toBe(1);
+        aBefore = snap.jobRow(A);
+        Logger.info(`[TC628] Job #${A} row before: ${aBefore.status}, start ${aBefore.contract_reno_start}, end ${aBefore.contract_reno_end}`);
+      });
+      for (const [status, step] of [
+        [feat1407.completed, "Completed → unit row stays Released (Released > Completed)"],
+        [feat1407.inProgress, "In Progress → unit row becomes In Progress (In Progress > Released)"],
+      ]) {
+        await test.step(`Set Job B to ${step}; Job A's status and dates do not change`, async () => {
+          rowB = await tracker.updateJobRowStatusWithRecovery(feat1407.propertyName, u, rowB, status);
+          const snap = await tracker.multiJobUnitSnapshot(u);
+          const a = snap.jobRow(A);
+          expect(a.status, "FAIL: Job B's change altered Job A's status").toBe(aBefore.status);
+          expect(a.contract_reno_start, "FAIL: Job B's change altered Job A's start date").toBe(aBefore.contract_reno_start);
+          expect(a.contract_reno_end, "FAIL: Job B's change altered Job A's end date").toBe(aBefore.contract_reno_end);
+          const aContract = await ui.contractUnitStateFromApi(A, unitId);
+          expect(aContract.statuses.every(s => s === feat1407.released), `FAIL: Job A's scopes changed (${aContract.statuses})`).toBe(true);
+          expect(snap.jobRow(B).status, `FAIL: Job B row must be ${status}`).toBe(status);
+          const expected = expectedUnitStatus([a.status, snap.jobRow(B).status]);
+          expect(snap.unit.status, `FAIL: unit row must be "${expected}" for job rows ${a.status} / ${status}`).toBe(expected);
+          await tracker.expectVisibleStatus(u, expected, feat1407.statusColumn);
+          Logger.success(`[TC628] Job B ${status}: Job A unchanged (${a.status}), unit row ${snap.unit.status}`);
+        });
+      }
+      await test.step(`Tie: set Job A to In Progress too → unit row In Progress, and "Units in Progress" counts ${u} once`, async () => {
+        rowA = await tracker.updateJobRowStatusWithRecovery(feat1407.propertyName, u, rowA, feat1407.inProgress);
+        const snap = await tracker.multiJobUnitSnapshot(u);
+        expect(snap.jobRow(A).status, "FAIL: Job A row must be In Progress").toBe(feat1407.inProgress);
+        expect(snap.jobRow(B).status, "FAIL: Job B row must stay In Progress").toBe(feat1407.inProgress);
+        expect(snap.unit.status, "FAIL: unit row must be In Progress when both jobs are In Progress").toBe(feat1407.inProgress);
+        expect(snap.unitRows.length, `FAIL: ${u} must still have exactly one unit row`).toBe(1);
+        await tracker.expectVisibleStatus(u, feat1407.inProgress, feat1407.statusColumn);
+        const { metric, distinct } = await tracker.stableDistinctUnitCount([feat1407.inProgress], "unitsInProgress");
+        expect(metric, 'FAIL: "Units in Progress" must count a unit In Progress in two jobs once').toBe(distinct);
+        const shown = await tracker.waitForMetricCardToMatchApi(feat1407.metricLabelInProgress, "unitsInProgress");
+        Logger.success(`[TC628] Both jobs In Progress: unit row In Progress; Units in Progress = ${metric} (distinct), card ${shown}`);
+      });
+    } finally {
+      await cleanup(tracker, u, "TC628");
+    }
+  });
+
+  test("TC629 @regression @unitTracker : FEAT-1407 Undo release (Not in Reno) on Job B keeps Job A's record, status and dates for the same unit, and Job C no longer lists Job B", async ({
+    page,
+  }) => {
+    test.setTimeout(600000);
+    const ui = new Feat1407UnitInteriorPage(page);
+    const tracker = new UnitTrackerPage(page);
+    const u = feat1407.units.tc629;
+    try {
+      let unitId;
+      let rowB;
+      let aBefore;
+      await test.step(`Precondition: unit ${u} is "Not in Reno" on Jobs #${A} and #${B}`, async () => {
+        unitId = await resetUnit(tracker, u);
+      });
+      await test.step(`Release ${u} into Job A and Job B`, async () => {
+        const { children } = await releaseIntoBothAndOpen(ui, tracker, u, unitId, "TC629");
+        rowB = jobRowOf(children, B, unitId);
+        expect(rowB, `FAIL: Job #${B} row missing under ${u}`).toBeTruthy();
+        aBefore = (await tracker.multiJobUnitSnapshot(u)).jobRow(A);
+      });
+      await test.step(`Undo the release on Job B (Update Status → Not in Reno)`, async () => {
+        rowB = await tracker.updateJobRowStatusWithRecovery(feat1407.propertyName, u, rowB, feat1407.notInReno);
+        const b = await ui.contractUnitStateFromApi(B, unitId);
+        expect(b.statuses.filter(s => s && s !== feat1407.notInReno), `FAIL: ${u} must no longer be released in Job #${B}`).toEqual([]);
+        Logger.success(`[TC629] Release of ${u} undone on Job #${B}`);
+      });
+      await test.step(`Job A keeps ${u} Released with the same dates; the unit row shows Released`, async () => {
+        const snap = await tracker.multiJobUnitSnapshot(u);
+        const a = snap.jobRow(A);
+        expect(a.status, "FAIL: undo on Job B changed Job A's status").toBe(aBefore.status);
+        expect(a.contract_reno_start, "FAIL: undo on Job B changed Job A's start date").toBe(aBefore.contract_reno_start);
+        expect(a.contract_reno_end, "FAIL: undo on Job B changed Job A's end date").toBe(aBefore.contract_reno_end);
+        const aContract = await ui.contractUnitStateFromApi(A, unitId);
+        expect(aContract.statuses.length > 0 && aContract.statuses.every(s => s === feat1407.released), `FAIL: Job A's scopes changed (${aContract.statuses})`).toBe(true);
+        expect(snap.unit.status, "FAIL: unit row must fall back to Job A's Released").toBe(feat1407.released);
+        await tracker.expectVisibleStatus(u, feat1407.released, feat1407.statusColumn);
+        Logger.success(`[TC629] Undo on Job B: Job A still ${a.status}, unit row ${snap.unit.status}`);
+      });
+      await test.step(`Job C (#${C}, read-only): the Release dialog lists only Job #${A} for ${u} — no leftover note for Job #${B}`, async () => {
+        await ui.openReleaseDialogInJob(C, [u], u);
+        const notes = await ui.readOtherJobNotes(u, feat1407.otherJobNotePrefix, feat1407.viewJobLink);
+        expect(notes.map(n => `${n.jobId} (${n.status})`), `FAIL: after the undo on Job B, ${u} must list only Job #${A}`).toEqual([`${A} (${feat1407.released})`]);
+        await ui.closeReleaseDialog();
+        await expect(ui.loc.releaseUnitsDialog, "FAIL: Release dialog must close").toBeHidden({ timeout: 30000 });
+        const c = await ui.contractUnitStateFromApi(C, unitId);
+        expect(c.statuses.filter(s => s && s !== feat1407.notInReno), `FAIL: ${u} must not be released into Job #${C}`).toEqual([]);
+        Logger.success(`[TC629] Job #${C} dialog lists only Job #${A} for ${u}`);
+      });
+    } finally {
+      if (await ui.loc.releaseUnitsDialog.isVisible().catch(() => false)) await ui.closeReleaseDialog();
+      await cleanup(tracker, u, "TC629");
+    }
+  });
+
+  test("TC633 @regression @unitTracker : FEAT-1407 Unit row roll-up holds for every unit of the property — one unit row, one row per job, priority status, invoice sum, and cards count each unit once (read-only)", async ({
+    page,
+  }) => {
+    test.setTimeout(600000);
+    const tracker = new UnitTrackerPage(page);
+    const nir = feat1407.notInReno;
+    let tree;
+    await test.step("Read every unit of the property with its job and scope rows (one API read)", async () => {
+      await tracker.usePropertyOfJob(A);
+      tree = (await tracker.unitTreeFromApi()).units;
+      const multi = tree.filter(t => t.jobs.filter(j => j.job.status && j.job.status !== nir).length >= 2);
+      expect(tree.length, "FAIL: the property has no unit rows").toBeGreaterThan(0);
+      Logger.info(`[TC633] ${tree.length} units, ${multi.length} in two or more active jobs`);
+    });
+    await test.step("Each unit has exactly one unit row and at most one row per job", async () => {
+      const labels = tree.map(t => t.unit.hierarchy_label);
+      const duplicateUnits = labels.filter((l, i) => labels.indexOf(l) !== i);
+      expect(duplicateUnits, `FAIL: units with more than one unit row: ${duplicateUnits.join(", ")}`).toEqual([]);
+      const duplicateJobs = [];
+      for (const t of tree) {
+        const jobIds = t.jobs.map(j => String(j.job.job_id));
+        const dup = jobIds.filter((id, i) => jobIds.indexOf(id) !== i);
+        if (dup.length) duplicateJobs.push(`${t.unit.hierarchy_label}: jobs ${dup.join(", ")}`);
+      }
+      expect(duplicateJobs, `FAIL: units with two rows for one job: ${duplicateJobs.join(" | ")}`).toEqual([]);
+      Logger.success(`[TC633] ${tree.length} distinct unit rows; one row per job under each`);
+    });
+    await test.step("Unit row status = highest priority across its jobs (In Progress > Released > Completed > Not in Reno)", async () => {
+      // The job rows and their scope rows are both taken: API-checked 2026-12-07, unit 106's job #3828 row
+      // says Released while one of its scopes is In Progress, and the unit row says In Progress.
+      const wrong = [];
+      for (const t of tree) {
+        const statuses = t.jobs.flatMap(j => [j.job.status, ...j.scopes.map(s => s.status)]).filter(Boolean);
+        const expected = expectedUnitStatus(statuses);
+        if (t.unit.status !== expected) {
+          wrong.push(`${t.unit.hierarchy_label}: unit ${t.unit.status}, expected ${expected} (jobs ${t.jobs.map(j => `#${j.job.job_id} ${j.job.status}`).join(", ")})`);
+        }
+      }
+      expect(wrong, `FAIL: unit rows not following the status priority: ${wrong.join(" | ")}`).toEqual([]);
+      Logger.success(`[TC633] All ${tree.length} unit rows follow the status priority`);
+    });
+    await test.step("Unit row Invoice Amount = sum of its job rows; a unit in one job shows that job's status and amount", async () => {
+      const money = v => Math.round(Number(v || 0) * 100);
+      const wrongSum = [];
+      const wrongSingle = [];
+      for (const t of tree) {
+        const sum = t.jobs.reduce((total, j) => total + money(j.job.total_invoice_amount), 0);
+        if (money(t.unit.total_invoice_amount) !== sum) {
+          wrongSum.push(`${t.unit.hierarchy_label}: unit ${t.unit.total_invoice_amount}, jobs sum ${sum / 100}`);
+        }
+        const active = t.jobs.filter(j => j.job.status && j.job.status !== nir);
+        if (active.length === 1) {
+          const only = active[0];
+          const expected = expectedUnitStatus([only.job.status, ...only.scopes.map(s => s.status)]);
+          if (t.unit.status !== expected || money(t.unit.total_invoice_amount) !== money(only.job.total_invoice_amount)) {
+            wrongSingle.push(`${t.unit.hierarchy_label}: unit ${t.unit.status}/${t.unit.total_invoice_amount}, job #${only.job.job_id} ${only.job.status}/${only.job.total_invoice_amount}`);
+          }
+        }
+      }
+      expect(wrongSum, `FAIL: unit Invoice Amount is not the sum of its jobs: ${wrongSum.join(" | ")}`).toEqual([]);
+      expect(wrongSingle, `FAIL: single-job units differ from their job: ${wrongSingle.join(" | ")}`).toEqual([]);
+      const nonZero = tree.filter(t => money(t.unit.total_invoice_amount) !== 0).length;
+      Logger.success(`[TC633] Invoice Amount = sum of job rows for every unit (${nonZero} units with a non-zero amount)`);
+    });
+    await test.step("Cards count each unit once (API) and show the API values", async () => {
+      const metrics = await tracker.metricsFromApi();
+      expect(metrics.propertyUnitCount, 'FAIL: "Property Unit Count" must equal the number of unit rows').toBe(tree.length);
+      for (const [statuses, key] of [
+        [feat1407.inProgramStatuses, "unitsCurrentlyInProgram"],
+        [[feat1407.inProgress], "unitsInProgress"],
+      ]) {
+        const { metric, distinct } = await tracker.stableDistinctUnitCount(statuses, key);
+        expect(metric, `FAIL: ${key} must count each unit once (distinct unit rows ${distinct})`).toBe(distinct);
+      }
+      await tracker.navigateToUnitTracker();
+      await tracker.selectProperty(feat1407.propertyName);
+      for (const [label, key] of [
+        [feat1407.metricLabelUnitCount, "propertyUnitCount"],
+        [feat1407.metricLabelInProgram, "unitsCurrentlyInProgram"],
+        [feat1407.metricLabelInProgress, "unitsInProgress"],
+      ]) {
+        await tracker.waitForMetricCardToMatchApi(label, key);
+      }
+      Logger.success("[TC633] Cards match the API and count each unit once");
+    });
+    await test.step("UI: a unit in two or more active jobs shows one row per job and the priority status", async () => {
+      const pick = tree
+        .filter(t => !feat1407.rollupUiAvoidUnits.includes(t.unit.hierarchy_label))
+        .find(t => t.jobs.filter(j => j.job.status && j.job.status !== nir).length >= 2);
+      if (!pick) {
+        const note = "[TC633] No multi-job unit outside the avoided units — UI check skipped";
+        Logger.error(note);
+        test.info().annotations.push({ type: "warning", description: note });
+        return;
+      }
+      const label = pick.unit.hierarchy_label;
+      const { unit, children } = await tracker.openUnitInTrackerAndExpand(feat1407.propertyName, label);
+      const jobChildren = children.filter(c => c.kind === "job");
+      expect(jobChildren.length, `FAIL: ${label} must show one row per job (${pick.jobs.length})`).toBe(pick.jobs.length);
+      await tracker.expectVisibleStatus(label, unit.status, feat1407.statusColumn);
+      Logger.success(`[TC633] ${label}: ${jobChildren.length} job rows, status ${unit.status}`);
+    });
+  });
+
+  test("TC634 @regression @unitTracker : FEAT-1407 Unit row Reno Start and End roll up to the earliest start and latest end across the unit's jobs (read-only)", async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    const tracker = new UnitTrackerPage(page);
+    const day = v => (v ? String(v).slice(0, 10) : null);
+    let dated;
+    await test.step("Read every unit of the property with its job rows (one API read)", async () => {
+      await tracker.usePropertyOfJob(A);
+      const tree = (await tracker.unitTreeFromApi()).units;
+      dated = tree.filter(t => t.jobs.some(j => j.job.contract_reno_start || j.job.contract_reno_end));
+      Logger.info(`[TC634] ${dated.length} units have job rows with Reno Start/End dates: ${dated.map(t => t.unit.hierarchy_label).join(", ")}`);
+      if (!dated.length) {
+        const note = "[TC634] No job row on the property has Reno Start/End dates — nothing to check";
+        Logger.error(note);
+        test.info().annotations.push({ type: "warning", description: note });
+      }
+    });
+    await test.step("Unit row Reno Start = earliest job start; Reno End = latest job end", async () => {
+      const wrong = [];
+      for (const t of dated) {
+        const starts = t.jobs.map(j => day(j.job.contract_reno_start)).filter(Boolean).sort();
+        const ends = t.jobs.map(j => day(j.job.contract_reno_end)).filter(Boolean).sort();
+        const label = t.unit.hierarchy_label;
+        if (starts.length && day(t.unit.contract_reno_start) !== starts[0]) {
+          wrong.push(`${label}: Reno Start ${day(t.unit.contract_reno_start) || "—"}, earliest job start ${starts[0]}`);
+        }
+        if (ends.length && day(t.unit.contract_reno_end) !== ends[ends.length - 1]) {
+          wrong.push(`${label}: Reno End ${day(t.unit.contract_reno_end) || "—"}, latest job end ${ends[ends.length - 1]}`);
+        }
+      }
+      expect(wrong, `FAIL: unit rows do not roll up the job dates: ${wrong.join(" | ")}`).toEqual([]);
+      Logger.success(`[TC634] Reno Start/End roll up for ${dated.length} units`);
+    });
+  });
+});

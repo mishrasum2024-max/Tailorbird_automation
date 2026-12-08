@@ -12,10 +12,11 @@
     "listTable": "table_name=invoice_reconciliation",
     "listPath": "/api/bird-table?table_name=invoice_reconciliation",
     "invoiceTablePath": "/api/bird-table?table_name=invoice",
-    "reconciliation": "/api/reconciliation",
+    "bulkDelete": "/api/bird-table/rows/bulk-delete",
     "viewConfig": "/api/table-view-config",
     "birdCells": "/api/bird-table/cells",
     "birdRows": "/api/bird-table/rows",
+    "markPaidAction": "mark_paid",
     "currentOrganization": "/api/organization/current"
   },
   "breadcrumb": {
@@ -51,14 +52,17 @@
     "markAsPaid": "Mark as Paid",
     "reconcile": "Reconcile Invoice",
     "archive": "Archive Invoice",
+    "delete": "Delete",
     "_iconComment": "Row action buttons expose no aria-label (only View Invoice has a title), verified 2026-12-01; the icon class is the only stable hook.",
+    "_deleteComment": "Since app PR #1614 (2026-12-07) the grid is a BirdTable with enableDelete: every row, archived ones included, also shows its generic Delete (aria-label Delete, trash icon). Verified live 2026-12-08.",
     "icons": {
       "viewInvoice": "lucide-eye",
       "markAsPaid": "lucide-circle-dollar-sign",
       "reconcile": "lucide-pencil",
-      "archive": "lucide-archive"
+      "archive": "lucide-archive",
+      "delete": "lucide-trash2"
     },
-    "emptyStatusActionCount": 2,
+    "emptyStatusActionCount": 3,
     "absentForEmptyStatus": [
       "reconcile",
       "archive"
@@ -272,11 +276,12 @@
     "fileName": "invoice_reconciliation-data.csv"
   },
   "bulkArchive": {
-    "modalTitle": "Archive Invoices",
-    "messageSingular": "Archive {count} invoice? Archived invoices will no longer appear in active views.",
-    "messagePlural": "Archive {count} invoices? Archived invoices will no longer appear in active views.",
+    "_comment": "Since app PR #1614 Archive opens the shared pre-delete confirm: one warning per selected invoice (its invoice number, else #id), Cancel keeps the selection, Proceed Anyway archives. Verified live 2026-12-08.",
+    "modalTitle": "Complete the following before archiving",
+    "warningsHeading": "Warnings (Review before proceeding)",
+    "itemWarning": "Invoice \"{invoiceNumber}\" will be archived.",
     "cancel": "Cancel",
-    "confirm": "Confirm",
+    "confirm": "Proceed Anyway",
     "toastTitle": "Invoices archived",
     "toastMessageSingular": "{count} invoice archived.",
     "toastMessagePlural": "{count} invoices archived."
