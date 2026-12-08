@@ -56,8 +56,7 @@ jobs:
 
       # Run all remaining tests except mandatory
       - name: Run remaining tests
-        run: npx playwright test TC01_login.spec.js TC24_ReassigningInvoice.spec.js TC37_ReconciliationHub.spec.js TC38_ReconcileInvoiceDrawer.spec.js TC39_FEAT1407_MultipleActiveJobsPerUnit.spec.js TC19_Capex.spec.js TC26_MultiYearBudget.spec.js TC04_properties.spec.js TC05_project.spec.js TC33_VendorContractsAndChangeOrdersSmokeSuite.spec.js --grep-invert "@mandatory" --workers=4
-        
+        run: npx playwright test --grep-invert "@mandatory" --workers=4
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4
