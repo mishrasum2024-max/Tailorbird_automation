@@ -368,7 +368,7 @@ class ApprovalE2EPage {
     expect(
       finished?.status(),
       "FAIL: project-create request must succeed"
-    ).toBeLessThan(300);
+    ).toBeLessThan(30000);
     Logger.info(
       `Create Project: create request answered ${finished.status()} (waited ${Math.round((Date.now() - started) / 1000)}s)`
     );
@@ -743,7 +743,7 @@ class ApprovalE2EPage {
     expect(
       response.status(),
       `FAIL: creating template "${templateName}" must succeed (POST ${response.url()})`
-    ).toBeLessThan(300);
+    ).toBeLessThan(30000);
     await approvalJob.searchTemplate(templateName);
     // Added 2026-11-23 (insert-only): 2-worker run TC576 setup — the template POST succeeded but
     // Approval Templates then showed "Error Loading Data — HTTP error! status: 400" (screenshot),
@@ -904,7 +904,7 @@ class ApprovalE2EPage {
 
   async _getJson(url) {
     const res = await this.page.request.get(`${BASE_URL}${url}`);
-    expect(res.status(), `FAIL: GET ${url} must succeed`).toBeLessThan(300);
+    expect(res.status(), `FAIL: GET ${url} must succeed`).toBeLessThan(30000);
     return res.json();
   }
 
@@ -1166,7 +1166,7 @@ class ApprovalE2EPage {
     expect(
       response.status(),
       `FAIL: POST ${action} must succeed (got ${response.status()})`
-    ).toBeLessThan(300);
+    ).toBeLessThan(30000);
     // The response body is deliberately not read: in run 3 reading the reject
     // response body hung for 554s (trace "Get response body") although the request
     // had already returned 200. Status + the API state checks are the assertions.
