@@ -1,5 +1,5 @@
 {
-  "_comment": "Reconciliation Hub expected data. Values verified live (headed browser, beta.tailorbird.com, owner org QA Automations Org_2026) on 2026-11-30 and 2026-12-01. Seed = invoice #40497 on Test property8 for Reconcile flow, created 2026-12-01 to replace #40405 (paid by mistake during exploration). Update the seed block if that record is ever changed. Amounts typed by automation stay between $5 and $8.",
+  "_comment": "Reconciliation Hub expected data. Values verified live (headed browser, beta.tailorbird.com, owner org QA Automations Org_2026) on 2026-11-30 and 2026-12-01. No invoice is hardcoded: each run creates its own invoice on the permanent PO job in the seed block (see seed._comment). Amounts typed by automation stay between $5 and $8.",
   "path": "/reconciliation-hub",
   "tabQueryInvoices": "tab=invoices",
   "leftPanel": {
@@ -329,21 +329,20 @@
     "calendarPrevious": "previous"
   },
   "seed": {
+    "_comment": "Permanent setup reused by every run (user decision 2026-12-08): the property, its project and a finalized PO job (Capex, vendor sumit corp, PO line Bathroom fixtures install / $100,000). The daily cleanup deleted the previous project, job and seed invoice, so on 2026-12-08 the project and job were recreated with the same names. No invoice number, id, title or date is stored: each run creates and approves its own reference invoice on this job (spec beforeAll) and reads its values at runtime. The job is found by its title through Jobs (Contracts & POs); its id is never stored.",
     "propertyName": "Test property8 for Reconcile flow",
     "projectName": "PMS_Project_for_Reconcile_Test",
     "jobName": "Job for automation PMS Reconcile",
     "jobTypeLabel": "Capex",
     "financialType": "PO",
     "vendor": "sumit corp",
-    "invoiceNumber": "Invoice #40497",
-    "invoiceTitle": "PMS test 002",
-    "invoiceDateIso": "2026-12-01",
-    "pmsPropertyId": "PMS001",
+    "jobsNavLabel": "Jobs (Contracts & POs)",
     "routes": {
       "property": "/properties/details",
       "propertyIdParam": "propertyId",
       "project": "/projects/",
       "job": "/jobs/",
+      "jobsList": "/jobs",
       "invoiceSegment": "/invoices/"
     },
     "invoicePage": {
@@ -351,10 +350,9 @@
       "numberField": "Enter invoice number",
       "titlePlaceholder": "Enter title"
     },
-    "amount": 6,
+    "_displayComment": "display.amount and csv.amount are how the hub shows newInvoice.amount (6), the amount every created invoice gets.",
     "display": {
       "amount": "$6",
-      "invoiceDate": "12/01/2026",
       "empty": "—"
     },
     "csv": {

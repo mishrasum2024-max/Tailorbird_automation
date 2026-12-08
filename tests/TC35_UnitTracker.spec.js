@@ -645,9 +645,11 @@ test.describe("Manage Organization — Create role permissions", () => {
 /**
  * FEAT-1407 Support Multiple Active Jobs per Unit — each job on its own + unit row roll-up (TC628, TC629, TC633, TC634).
  * Added 2026-12-07 (insert-only). MCP-verified live 2026-12-07 (owner session, Test Property 2_The Westerham):
- * - Job A = #3907 "FP type testing", Job B = #3827 "Automation Job" — no other suite changes them, and
- *   each test uses its own clean units (fixture/multiActiveJobsPerUnit.json), put back to "Not in Reno"
- *   on both jobs before and after the test. TC501's unit 106 and job 3828 are never touched.
+ * - Jobs A/B/C are the permanent jobs "MultiActiveJob A/B/C - automation, dont delete" (re-created
+ *   2026-12-08 after the daily cleanup deleted the earlier ones). No job id is stored: beforeAll opens
+ *   each job by its title through the left panel → Jobs (Contracts & POs) and reads the id from its URL.
+ *   No other suite changes them, and each test uses its own clean units (fixture/multiActiveJobsPerUnit.json),
+ *   put back to "Not in Reno" on both jobs before and after the test. TC501's unit 106 is never touched.
  * - Units are released through the job's Units tab (UnitInteriorPage.releaseUnitsIntoJob); statuses are
  *   changed with Unit Tracker → Update Status on the job row (a job-level update sets every scope of
  *   the unit on that job), the same PUT /api/bird-table/cells/batch TC501 checks.
@@ -665,9 +667,29 @@ const { UnitInteriorPage: Feat1407UnitInteriorPage } = require("../pages/unitInt
 const feat1407 = require("../fixture/multiActiveJobsPerUnit.json");
 
 test.describe("Unit Tracker — FEAT-1407 multiple active jobs per unit", () => {
-  const A = feat1407.jobA.id;
-  const B = feat1407.jobB.id;
-  const C = feat1407.jobC.id;
+  // Job ids, read at run time in beforeAll (never stored) — same as TC39_FEAT1407.
+  let A;
+  let B;
+  let C;
+
+  test.beforeAll(async ({ browser }) => {
+    // 3 jobs opened through the UI on slow beta (60–80s waits each).
+    test.setTimeout(600000);
+    const ctx = await browser.newContext({ storageState: "sessionState.json", viewport: { width: 1920, height: 1080 } });
+    try {
+      const ui = new Feat1407UnitInteriorPage(await ctx.newPage());
+      A = await ui.openJobByTitle(feat1407.jobA.title);
+      B = await ui.openJobByTitle(feat1407.jobB.title);
+      C = await ui.openJobByTitle(feat1407.jobC.title);
+    } finally {
+      await ctx.close();
+    }
+    expect(new Set([A, B, C]).size, "FAIL: Jobs A, B and C must be three different jobs").toBe(3);
+    // Unit Tracker search also matches job IDs, so no test unit or search text may be part of one.
+    const inIds = Object.values(feat1407.units).flat().filter(u => [A, B, C].some(id => String(id).includes(u)));
+    expect(inIds, `FAIL: unit numbers/searches ${inIds.join(", ")} are part of a job ID (#${A}, #${B}, #${C}) — pick other units`).toEqual([]);
+    Logger.info(`[FEAT-1407] Job A #${A}, Job B #${B}, Job C #${C}`);
+  });
 
   /** The status the unit row must show for the given statuses (ticket rule). */
   const expectedUnitStatus = statuses =>
@@ -852,7 +874,7 @@ test.describe("Unit Tracker — FEAT-1407 multiple active jobs per unit", () => 
       Logger.success(`[TC633] ${tree.length} distinct unit rows; one row per job under each`);
     });
     await test.step("Unit row status = highest priority across its jobs (In Progress > Released > Completed > Not in Reno)", async () => {
-      // The job rows and their scope rows are both taken: API-checked 2026-12-07, unit 106's job #3828 row
+      // The job rows and their scope rows are both taken: API-checked 2026-12-07, unit 106's TC18-job row
       // says Released while one of its scopes is In Progress, and the unit row says In Progress.
       const wrong = [];
       for (const t of tree) {

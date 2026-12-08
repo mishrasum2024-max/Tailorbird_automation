@@ -657,6 +657,60 @@ test('TC79 @regression @projectAndJob : Reject project creation with "      " na
       Logger.info(
         `TC590: pre-flight HTTP ${preflightResponse?.status()} → ${JSON.stringify(preflightResult)}`,
       );
+      // Added 2026-12-08 (insert-only). CI failed here: the pre-flight answered 400
+      // {"success":false,"message":"Unable to save the changes. Please check your input and try
+      // again."}. That is the server's generic database-error reply, not a decision (it has no
+      // can_proceed). It is the same reply CI got from project create while project writes were
+      // running (project create takes more than a minute). MCP-verified 2026-12-08 on a project with
+      // Approved FY 2026 jobs, every write blocked:
+      // - the real pre-flight answers 200 can_proceed:false in under 8 s;
+      // - with that 400 mocked once, the app shows a "Preflight check failed" toast and keeps the
+      //   drawer open with the new year and Save enabled;
+      // - the next Save sends the pre-flight again and gets the real answer, so the block dialog opens.
+      // On that reply only, close the toast and save again every 10 s for up to 100 s. The expect
+      // below still checks the last answer, so a server that keeps failing still fails the test.
+      const isPreflightServerError = (response, result) =>
+        response?.status() === 400 &&
+        result?.can_proceed === undefined &&
+        /Unable to save the changes/i.test(String(result?.message || ""));
+      const preflightRetryUntil = Date.now() + 100000;
+      let lastPreflightResponse = preflightResponse;
+      let lastPreflightResult = preflightResult;
+      while (
+        isPreflightServerError(lastPreflightResponse, lastPreflightResult) &&
+        Date.now() < preflightRetryUntil
+      ) {
+        Logger.info(
+          `TC590: pre-flight answered 400 "${lastPreflightResult.message}" — saving again in 10 s`,
+        );
+        await page
+          .locator(".mantine-Notification-root")
+          .filter({ hasText: /Preflight check failed/i })
+          .first()
+          .locator("button")
+          .first()
+          .click({ timeout: 5000 })
+          .catch(() => {});
+        await page.waitForTimeout(10000);
+        const resentPreflight = page
+          .waitForRequest(isProjectPreflight, { timeout: 100000 })
+          .catch(() => null);
+        await jp.saveChanges(drawer).click({ timeout: 100000 });
+        const retriedPreflight = await resentPreflight;
+        if (!retriedPreflight) break;
+        lastPreflightResponse = await retriedPreflight.response();
+        lastPreflightResult = lastPreflightResponse
+          ? await lastPreflightResponse.json().catch(() => ({}))
+          : {};
+        Logger.info(
+          `TC590: pre-flight retry HTTP ${lastPreflightResponse?.status()} → ${JSON.stringify(lastPreflightResult)}`,
+        );
+      }
+      if (lastPreflightResult !== preflightResult) {
+        // preflightResult is a const binding, so the expect below reads the last answer through it.
+        for (const key of Object.keys(preflightResult)) delete preflightResult[key];
+        Object.assign(preflightResult, lastPreflightResult);
+      }
       expect(
         preflightResult.can_proceed,
         `FAIL: server must block the fiscal year change (pre-flight answered ${JSON.stringify(preflightResult)})`,

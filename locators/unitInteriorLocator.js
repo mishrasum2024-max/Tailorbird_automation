@@ -297,10 +297,11 @@ function unitInteriorElementStrategies(page) {
 module.exports = { unitInteriorLocators, unitInteriorElementStrategies };
 
 // Added 2026-12-07 (insert-only) — FEAT-1407 Support Multiple Active Jobs per Unit (TC625–TC634).
-// MCP-verified live 2026-12-07 (owner session, Westerham jobs 3907 / 3827 / 3906, headed browser):
+// MCP-verified live 2026-12-07 (owner session, Westerham Unit Interior jobs, headed browser); re-checked
+// 2026-12-08 on the permanent jobs "MultiActiveJob A/B/C - automation, dont delete":
 // - The Release dialog has NO accessible name (no aria-labelledby); its title is a <p> "Release Units
 //   with Scopes", so the dialog is matched by that title text.
-// - Its table has one column header per scope of the job ("Units", "Bid 1" … "Bid 4" on #3907) and one
+// - Its table has one column header per scope of the job ("Units", "Bid 1", "Bid 2" on Job A) and one
 //   row per selected unit. Every unit row has one checkbox per scope, named exactly "<unit> — <scope>".
 //   A scope the unit already has in this job is NOT pre-ticked.
 // - A unit that is in renovation under another job shows, in its unit cell, a <p> (role paragraph)
@@ -373,6 +374,13 @@ function multiActiveJobsStrategies(page) {
             { name: 'role:button in toast', locator: toast.getByRole('button') },
             { name: 'css:.mantine-Notification-closeButton (last-resort fallback)', locator: toast.locator('.mantine-Notification-closeButton') },
         ],
+        // Added 2026-12-08: jobs A/B/C are opened step by step (left panel → Jobs listing → search the
+        // title → the row's job-ID link), never by a stored id or URL. Same strategies the Reconciliation
+        // Hub suite uses for this left panel item and this Jobs listing (run-verified in TC37).
+        /** Left panel item "Jobs (Contracts & POs)". */
+        jobsNavItem: (label) => require('./reconciliationHubLocator').navItemStrategies(page, label),
+        /** Job-ID link in the Jobs listing row whose title cell is exactly `jobTitle`. */
+        jobIdLinkByTitle: (jobTitle) => require('./reconciliationHubLocator').jobIdLinkStrategies(page, jobTitle),
     };
 }
 

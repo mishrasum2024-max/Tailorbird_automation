@@ -348,7 +348,7 @@ async function verifyReassignmentResult(
 
 let page, reassignInvoicePage;
 
-test.describe.skip("Reassign Invoice", () => {
+test.describe("Reassign Invoice", () => {
   test.describe.configure({ retries: 1 });
 
   test.beforeEach(async ({ page: p }) => {

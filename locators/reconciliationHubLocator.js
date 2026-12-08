@@ -457,6 +457,19 @@ function mainTextStrategies(page, text) {
   ];
 }
 
+// Jobs (Contracts & POs) list. MCP-verified 2026-12-08 (headed) on "Job for automation PMS Reconcile": the title
+// cell is plain text, and the row's job-ID cell is its only link to /jobs/<id>?tab= (the other links go to the
+// project and the property). The ID changes whenever the job is recreated, so the row is found by its exact title.
+const JOB_ID_LINK_NAME = /^\d+$/;
+
+function jobIdLinkStrategies(page, jobTitle) {
+  const row = gridRows(page).filter({ has: page.getByRole("gridcell", { name: jobTitle, exact: true }) });
+  return [
+    { name: `job row(${jobTitle}) role:link ^<digits>$`, locator: row.getByRole("link", { name: JOB_ID_LINK_NAME }) },
+    { name: `job row(${jobTitle}) a[href^="/jobs/"]`, locator: row.locator('a[href^="/jobs/"]') },
+  ];
+}
+
 module.exports = {
   rootPage,
   innermost,
@@ -466,6 +479,7 @@ module.exports = {
   confirmDialogStrategies,
   gridTextStrategies,
   mainTextStrategies,
+  jobIdLinkStrategies,
   calendarArrowStrategies,
   calendarDayStrategies,
   columnCellsStrategies,

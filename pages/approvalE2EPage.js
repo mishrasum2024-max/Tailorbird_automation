@@ -361,6 +361,58 @@ class ApprovalE2EPage {
       if (!nextRequest) break;
       createRequest = nextRequest;
     }
+    // Added 2026-12-08 (insert-only) for TC594. In the local run of 2026-12-08, TC594's throwaway project
+    // create (POST /api/bird-table/rows) answered 502 {"status":"error","code":502,"message":"Application
+    // failed to respond"} after 46.7 s (trace). That reply comes from Railway's edge, not the app: the
+    // app had not answered in time (project create takes more than a minute while other project writes
+    // run). The project was not saved: its title is not returned by GET /api/bird-table?table_name=project
+    // (checked through the MCP browser).
+    // MCP-verified with a mocked 502 (the request never reached the server, nothing saved):
+    // - the Add project modal stays open with the form filled and Create Project enabled;
+    // - the next click sends the create again.
+    // On a 502/503/504 only, first confirm through the API that the project was not saved, then wait 10 s
+    // and send the create again (up to 2 more times). If the project was saved after all, or the check
+    // cannot run, nothing is resent (no duplicate project) and the expect below fails as before.
+    for (let retry = 1; retry <= 2; retry++) {
+      const answer = await Promise.race([
+        createRequest.response(),
+        new Promise(resolve => setTimeout(() => resolve(null), 150000)),
+      ]);
+      const gatewayStatus = answer?.status();
+      if (![502, 503, 504].includes(gatewayStatus)) break;
+      const savedAnyway = await this._getJson("/api/bird-table?table_name=project")
+        .then(j =>
+          (Array.isArray(j) ? j : j.data || j.rows || []).some(
+            p => p.title === projectName
+          )
+        )
+        .catch(() => null);
+      if (savedAnyway !== false) {
+        Logger.info(
+          `Create Project: gateway answered ${gatewayStatus}; "${projectName}" ${savedAnyway ? "was saved anyway" : "could not be checked"} — not sending it again`
+        );
+        break;
+      }
+      Logger.info(
+        `Create Project: gateway answered ${gatewayStatus} and "${projectName}" was not saved — sending the create again in 10 s (${retry}/2)`
+      );
+      await page.waitForTimeout(10000);
+      await page
+        .locator(".mantine-Notification-root")
+        .filter({ hasText: /Failed to create project/i })
+        .first()
+        .locator("button")
+        .first()
+        .click({ timeout: 5000 })
+        .catch(() => {});
+      const resentAfterGateway = page
+        .waitForRequest(isCreate, { timeout: 100000 })
+        .catch(() => null);
+      await projectPage.addProjectBtn.click({ timeout: 100000 }).catch(() => {});
+      const requestAfterGateway = await resentAfterGateway;
+      if (!requestAfterGateway) break;
+      createRequest = requestAfterGateway;
+    }
     const finished = await Promise.race([
       createRequest.response(),
       new Promise(resolve => setTimeout(() => resolve(null), 150000)),
@@ -368,7 +420,7 @@ class ApprovalE2EPage {
     expect(
       finished?.status(),
       "FAIL: project-create request must succeed"
-    ).toBeLessThan(30000);
+    ).toBeLessThan(300);
     Logger.info(
       `Create Project: create request answered ${finished.status()} (waited ${Math.round((Date.now() - started) / 1000)}s)`
     );
@@ -743,7 +795,7 @@ class ApprovalE2EPage {
     expect(
       response.status(),
       `FAIL: creating template "${templateName}" must succeed (POST ${response.url()})`
-    ).toBeLessThan(30000);
+    ).toBeLessThan(300);
     await approvalJob.searchTemplate(templateName);
     // Added 2026-11-23 (insert-only): 2-worker run TC576 setup — the template POST succeeded but
     // Approval Templates then showed "Error Loading Data — HTTP error! status: 400" (screenshot),
@@ -904,7 +956,7 @@ class ApprovalE2EPage {
 
   async _getJson(url) {
     const res = await this.page.request.get(`${BASE_URL}${url}`);
-    expect(res.status(), `FAIL: GET ${url} must succeed`).toBeLessThan(30000);
+    expect(res.status(), `FAIL: GET ${url} must succeed`).toBeLessThan(300);
     return res.json();
   }
 
@@ -1166,7 +1218,7 @@ class ApprovalE2EPage {
     expect(
       response.status(),
       `FAIL: POST ${action} must succeed (got ${response.status()})`
-    ).toBeLessThan(30000);
+    ).toBeLessThan(300);
     // The response body is deliberately not read: in run 3 reading the reject
     // response body hung for 554s (trace "Get response body") although the request
     // had already returned 200. Status + the API state checks are the assertions.

@@ -10,7 +10,7 @@ const { resetActiveFilters } = require("../utils/filterResetHelper");
 
 /** Fixed test job. JOB_NAME is used for searching; JOB_ID only for URL verification. */
 const JOB_NAME = "Automation Job, please don't delete it";
-const JOB_ID = "3828";
+const JOB_ID = "7494";
 
 class UnitInteriorPage {
   /**
@@ -1038,9 +1038,10 @@ class UnitInteriorPage {
   // - GET /api/jobs/<jobId>/unit-interior-contract-rows?unitId=<id> returns the unit's scope rows in
   //   that job ({ rows: [{ scope_name, status }] }) and unitOtherJobsById[<unitId>] = the other jobs
   //   the release dialog lists ({ otherJobId, otherJobTitle, status }).
-  // - Jobs are opened by their ID: "Automation Job" (3827) is also part of 3828's title.
+  // - Jobs A/B/C (fixture/multiActiveJobsPerUnit.json) are found by title through the left panel and the
+  //   Jobs listing (openJobByTitle); their ids are read from the job URL at run time (2026-12-08).
   // - The dialog has no accessible name; its scope columns come from its column headers ("Units",
-  //   "Bid 1" … on #3907) and every unit row has one checkbox per scope named "<unit> — <scope>".
+  //   "Bid 1", "Bid 2" on Job A) and every unit row has one checkbox per scope named "<unit> — <scope>".
   //   A scope the unit already has in this job is not pre-ticked. The open dialog's units and scopes
   //   are kept in this._feat1407Dialog so every unit-row locator can use an exact checkbox name.
 
@@ -1078,21 +1079,9 @@ class UnitInteriorPage {
    */
   async openJobUnitsTabById(jobId) {
     Logger.step(`[UnitInterior] Opening job #${jobId} → Contracts → Units`);
-    await this.page.goto(`${process.env.BASE_URL}/jobs`, {
-      waitUntil: "domcontentloaded",
-      timeout: 120000,
-    });
-    // Same 70% zoom as navigateToJobUnitsTab() and TC18's beforeEach (keeps the Units grid columns mounted).
-    await this.page.evaluate(() => {
-      document
-        .querySelectorAll("main, .mantine-AppShell-navbar")
-        .forEach(el => {
-          el.style.zoom = "70%";
-        });
-    });
-    await resetActiveFilters(this.page);
-    const searchInput = healingLocator(this._multiActiveJobs().jobsSearchInput());
-    await expect(searchInput, "FAIL: Jobs listing search box not shown").toBeVisible({ timeout: 80000 });
+    // 2026-12-08: left panel → Jobs listing, step by step (no /jobs deep link). The id is the one
+    // openJobByTitle() read from the job's URL at run time, never a stored one.
+    const searchInput = await this._feat1407OpenJobsListing();
     InteractionLogger.logFormFill("Jobs search input", String(jobId));
     await searchInput.fill(String(jobId));
     // The Jobs listing filters on Enter (same as navigateToJobUnitsTab).
@@ -1106,6 +1095,78 @@ class UnitInteriorPage {
     await this.navigateToContractsTab();
     await this.navigateToUnitsSubTab();
     Logger.success(`[UnitInterior] Job #${jobId} Units tab open`);
+  }
+
+  /**
+   * Added 2026-12-08. Left panel → Jobs (Contracts & POs) → search the exact job title → the row's
+   * job-ID link → job page. Returns the job id read from the URL (nothing is stored in code or data).
+   * The title must be listed exactly once.
+   * @param {string} title exact job title (fixture/multiActiveJobsPerUnit.json)
+   * @returns {Promise<number>}
+   */
+  async openJobByTitle(title) {
+    Logger.step(`[UnitInterior] Opening job "${title}" from the Jobs listing`);
+    const searchInput = await this._feat1407OpenJobsListing();
+    InteractionLogger.logFormFill("Jobs search input", title);
+    await searchInput.fill(title);
+    await searchInput.press("Enter");
+    const idLink = healingLocator(this._multiActiveJobs().jobIdLinkByTitle(title));
+    await expect(idLink, `FAIL: job "${title}" must be listed exactly once in Jobs (Contracts & POs)`).toHaveCount(1, { timeout: 80000 });
+    InteractionLogger.logButtonClick(`Job ID link of "${title}"`, title);
+    await idLink.click();
+    await this.page.waitForURL(url => /^\/jobs\/\d+$/.test(url.pathname), { timeout: 60000 });
+    const jobId = Number(new URL(this.page.url()).pathname.split("/")[2]);
+    Logger.success(`[UnitInterior] Job "${title}" is #${jobId}`);
+    return jobId;
+  }
+
+  /**
+   * Added 2026-12-08. Left panel "Jobs (Contracts & POs)" → Jobs listing (70% zoom, filters reset).
+   * The dashboard is opened first only when the page has no app loaded yet or its left panel is gone.
+   * @returns {Promise<import('@playwright/test').Locator>} the listing's search box
+   */
+  async _feat1407OpenJobsListing() {
+    const page = this.page;
+    const { ensureLeftPanelExpanded } = require("../utils/leftPanelExpander");
+    const label = "Jobs (Contracts & POs)";
+    const nav = healingLocator(this._multiActiveJobs().jobsNavItem(label));
+    if (!page.url().startsWith("http")) {
+      await page.goto(process.env.DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
+    }
+    await ensureLeftPanelExpanded(page);
+    if (!(await nav.isVisible().catch(() => false))) {
+      Logger.info(`[UnitInterior] "${label}" not in the left panel — starting again from the dashboard`);
+      await page.goto(process.env.DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
+      await ensureLeftPanelExpanded(page);
+    }
+    await expect(nav, `FAIL: "${label}" must be in the left panel`).toBeVisible({ timeout: 80000 });
+    InteractionLogger.logButtonClick(`${label} nav item`, label);
+    await nav.click();
+    await page.waitForURL(url => url.pathname === "/jobs", { timeout: 80000 });
+    // Same 70% zoom as navigateToJobUnitsTab() and TC18's beforeEach (keeps the Units grid columns mounted).
+    await page.evaluate(() => {
+      document
+        .querySelectorAll("main, .mantine-AppShell-navbar")
+        .forEach(el => {
+          el.style.zoom = "70%";
+        });
+    });
+    await resetActiveFilters(page);
+    const searchInput = healingLocator(this._multiActiveJobs().jobsSearchInput());
+    await expect(searchInput, "FAIL: Jobs listing search box not shown").toBeVisible({ timeout: 80000 });
+    // MCP-verified 2026-12-08 (1440×900, 70% zoom): the grid mounts only the columns that fit, and for
+    // one of the three jobs the "ID" column (the row's /jobs/<id> link) was not mounted at all. Forcing
+    // the grid wide mounts every column; the width stays for the following searches (same fix as
+    // ProjectJob.runTc47NewUiContractFinalize on this listing).
+    await page
+      .getByRole("main")
+      .getByRole("treegrid")
+      .first()
+      .evaluate(grid => {
+        grid.style.setProperty("width", "3000px", "important");
+        grid.style.setProperty("min-width", "3000px", "important");
+      }, null, { timeout: 80000 });
+    return searchInput;
   }
 
   /** Scope names of the open Release dialog, from its column headers (the "Units" header is skipped). */

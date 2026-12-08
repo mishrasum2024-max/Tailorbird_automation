@@ -32,6 +32,49 @@ test.describe("Reconciliation Hub", () => {
   let rh;
   let listResponse;
   let restoreLayout = false;
+  // This run's reference invoice. Nothing invoice-specific is hardcoded: beforeAll creates a new invoice on the
+  // permanent PO job (fixture seed: property, project, job, vendor), confirms it and approves it on behalf, and
+  // every value below (number, title, date, PMS property id) is read back from the hub data. It replaces the old
+  // fixed seed invoice, which the daily cleanup deleted together with its job on 2026-12-08.
+  let seed;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(600000);
+    const ctx = await browser.newContext({ storageState: "sessionState.json" });
+    try {
+      const setup = new ReconciliationHubPage(await ctx.newPage());
+      await setup.gotoDashboard();
+      const { row, title } = await setup.createReferenceInvoice(`${Date.now()}`);
+      const invoiceDateIso = String(row.invoice_date).slice(0, 10);
+      seed = {
+        ...hub.seed,
+        invoiceNumber: row.invoice_number,
+        invoiceTitle: title,
+        invoiceDateIso,
+        pmsPropertyId: row.pms_property_id,
+        amount: hub.newInvoice.amount,
+        display: { ...hub.seed.display, invoiceDate: isoToUsDate(invoiceDateIso) },
+      };
+      Logger.success(`Reference invoice for this run: "${seed.invoiceNumber}" ("${seed.invoiceTitle}", ${seed.invoiceDateIso})`);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  // Archive this run's reference invoice so the hub does not collect one live invoice per run.
+  test.afterAll(async ({ browser }) => {
+    if (!seed) return;
+    const ctx = await browser.newContext({ storageState: "sessionState.json" });
+    try {
+      const cleanup = new ReconciliationHubPage(await ctx.newPage());
+      cleanup.createdTitles.push(seed.invoiceTitle);
+      await cleanup.archiveCreatedInvoices();
+    } catch (e) {
+      Logger.error(`Reference invoice cleanup failed: ${e.message.split("\n")[0]}`);
+    } finally {
+      await ctx.close();
+    }
+  });
 
   test.beforeEach(async ({ page }) => {
     rh = new ReconciliationHubPage(page);
@@ -210,8 +253,7 @@ test.describe("Reconciliation Hub", () => {
   });
 
   test("TC611 @regression @reconciliationHub : RH-02 Search, seed row data and rendered cells, row actions, View Invoice and grid links", async ({ page, context }) => {
-    const seedApi = await rh.getSeedRow();
-    const seed = hub.seed;
+    const seedApi = await rh.getSeedRow(seed.invoiceNumber);
 
     await test.step("Search with Enter isolates the seed invoice; row data matches", async () => {
       await rh.search(seed.invoiceNumber);
@@ -321,8 +363,7 @@ test.describe("Reconciliation Hub", () => {
   test("TC612 @regression @reconciliationHub : RH-03 Property, Project, Job, Vendor, Invoice Date, Payment Status and Archived filters and the filter-panel controls", async () => {
     restoreLayout = true;
     const fp = hub.filterPanel;
-    const seed = hub.seed;
-    const seedApi = await rh.getSeedRow();
+    const seedApi = await rh.getSeedRow(seed.invoiceNumber);
     const apiRows = await rh.getApiRows();
     const defaultChip = rh.chipText(fp.defaultChip.section, fp.defaultChip.value);
     const seedUs = isoToUsDate(seed.invoiceDateIso);
@@ -492,7 +533,7 @@ test.describe("Reconciliation Hub", () => {
     restoreLayout = true;
     const gc = hub.gridControls;
     const ts = hub.tableSettings;
-    const seedApi = await rh.getSeedRow();
+    const seedApi = await rh.getSeedRow(seed.invoiceNumber);
     const byText = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
 
     // Verified 2026-12-01: the sort is saved on project_id but orders rows by the displayed project name.
@@ -656,7 +697,6 @@ test.describe("Reconciliation Hub", () => {
 
   test("TC614 @regression @reconciliationHub : RH-05 Export (filtered and searched), row selection and bulk-archive Cancel", async ({ page }) => {
     restoreLayout = true;
-    const seed = hub.seed;
 
     await test.step("Export downloads the filtered grid as CSV", async () => {
       await rh.applySingleFilter(SN.property, seed.propertyName);
@@ -740,11 +780,11 @@ test.describe("Reconciliation Hub", () => {
   test("TC615 @regression @reconciliationHub : RH-06 Mark as Paid — cancel/reset, validations, then a successful payment with a past date", async ({ page }) => {
     test.setTimeout(600000);
     const mp = hub.markAsPaid;
-    const seedApi = await rh.getSeedRow();
+    const seedApi = await rh.getSeedRow(seed.invoiceNumber);
     const amountText = money(seedApi.invoice_amount);
 
     await test.step("Summary, defaults, Cancel and x reset the form (no API call)", async () => {
-      await rh.search(hub.seed.invoiceNumber);
+      await rh.search(seed.invoiceNumber);
       await rh.expectGridRowCount(1, "FAIL: seed invoice");
       const posts = [];
       const onRequest = r => {
@@ -758,7 +798,7 @@ test.describe("Reconciliation Hub", () => {
       await rh.openMarkAsPaid();
       const d = rh.markPaidDialog;
       await expect(d, "FAIL: vendor").toContainText(hub.seed.vendor);
-      await expect(d, "FAIL: invoice #").toContainText(hub.seed.invoiceNumber);
+      await expect(d, "FAIL: invoice #").toContainText(seed.invoiceNumber);
       await expect(d, "FAIL: invoice date").toContainText(await rh.browserLocaleDate(seedApi.invoice_date));
       await expect(d, "FAIL: amount").toContainText(amountText);
       await expect(rh.markPaidField(mp.labels.paidAmount)).toHaveAttribute("placeholder", amountText);
@@ -1020,7 +1060,7 @@ test.describe("Reconciliation Hub", () => {
 
         const rows = await vendorNav.getApiRows();
         expect(rows.length, "FAIL: the hub API must return no invoices to a vendor").toBe(0);
-        expect(rows.some(r => r.invoice_number === hub.seed.invoiceNumber), "FAIL: the vendor must not receive the seed invoice").toBe(false);
+        expect(rows.some(r => r.invoice_number === seed.invoiceNumber), "FAIL: the vendor must not receive the seed invoice").toBe(false);
         Logger.success("Vendor has no hub access (nav, URL and API)");
       } finally {
         await ctx.close();

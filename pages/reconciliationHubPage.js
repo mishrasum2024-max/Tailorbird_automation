@@ -153,9 +153,10 @@ class ReconciliationHubPage {
     return this._getJson(hub.api.currentOrganization);
   }
 
-  async getSeedRow() {
-    const row = (await this.getApiRows()).find(r => r.invoice_number === hub.seed.invoiceNumber);
-    expect(row, `FAIL: seed invoice "${hub.seed.invoiceNumber}" must exist in the Reconciliation Hub data`).toBeTruthy();
+  // `invoiceNumber` is this run's reference invoice (created in the spec's beforeAll); nothing is hardcoded.
+  async getSeedRow(invoiceNumber) {
+    const row = (await this.getApiRows()).find(r => r.invoice_number === invoiceNumber);
+    expect(row, `FAIL: this run's reference invoice "${invoiceNumber}" must exist in the Reconciliation Hub data`).toBeTruthy();
     Logger.info(`Seed row from API: #${row.id} job ${row.job_id} project ${row.project_id} property ${row.property_id}`);
     return row;
   }
@@ -739,15 +740,50 @@ class ReconciliationHubPage {
     });
   }
 
+  // Opens the permanent PO job (fixture seed.jobName) the way a user does: left panel "Jobs (Contracts & POs)" ->
+  // search its title -> the row's job-ID link. Returns the job id read from the URL (never stored).
+  async openSeedJob() {
+    const page = this.page;
+    const s = hub.seed;
+    await ensureLeftPanelExpanded(page);
+    const jobsNav = healingLocator(L.navItemStrategies(page, s.jobsNavLabel));
+    await expect(jobsNav, `FAIL: "${s.jobsNavLabel}" must be in the left panel`).toBeVisible({ timeout: T.slow });
+    await jobsNav.click();
+    await page.waitForURL(u => u.pathname === s.routes.jobsList, { timeout: T.slow });
+    const search = healingLocator(L.searchInputStrategies(page.getByRole("main"), hub.toolbar.searchPlaceholder));
+    await waitForReadyRecoveringErrors(page, search, { label: "Jobs list", timeout: T.slow });
+    await search.fill(s.jobName);
+    await search.press("Enter");
+    const jobLink = healingLocator(L.jobIdLinkStrategies(page, s.jobName));
+    await expect(jobLink, `FAIL: job "${s.jobName}" (property "${s.propertyName}") must be listed exactly once in Jobs (Contracts & POs)`).toHaveCount(1, { timeout: T.slow });
+    await jobLink.click();
+    await page.waitForURL(u => u.pathname.startsWith(s.routes.job) && /^\d+$/.test(u.pathname.slice(s.routes.job.length)), { timeout: T.slow });
+    const jobId = Number(new URL(page.url()).pathname.slice(s.routes.job.length));
+    Logger.info(`Opened job "${s.jobName}" (#${jobId})`);
+    return jobId;
+  }
+
+  // Creates this run's reference invoice: a new invoice on the permanent job, confirmed and approved on behalf
+  // through the property's Invoice template, then read back from the hub data by its id.
+  async createReferenceInvoice(runTag) {
+    const { ids, jobId } = await this.createConfirmedInvoicesOnSeedJob(1, runTag);
+    await this.approveOnBehalf(jobId, ids);
+    let row;
+    await expect
+      .poll(async () => {
+        row = (await this.getApiRows()).find(r => Number(r.id) === ids[0]);
+        return row ? row.is_archived : undefined;
+      }, { message: `FAIL: reference invoice #${ids[0]} must reach the Reconciliation Hub data`, timeout: T.slow, intervals: [3000] })
+      .toBe(false);
+    const title = `${hub.newInvoice.titlePrefix}${runTag}`;
+    Logger.success(`Reference invoice "${row.invoice_number}" (#${row.id}, "${title}") is in the hub`);
+    return { row, title };
+  }
+
   async createConfirmedInvoicesOnSeedJob(count, runTag) {
     const ni = hub.newInvoice;
-    const seed = await this.getSeedRow();
     const page = this.page;
-    await this.search(seed.invoice_number);
-    const jobLink = healingLocator(L.rowLinkStrategies(page, hub.seed.jobName));
-    await expect(jobLink, "FAIL: seed job link must be shown").toBeVisible({ timeout: T.ui });
-    await jobLink.click();
-    await page.waitForURL(u => u.pathname === `${hub.seed.routes.job}${seed.job_id}`, { timeout: T.slow });
+    const jobId = await this.openSeedJob();
     const invoiceTab = healingLocator(L.tabStrategies(page, ni.jobInvoiceTab));
     const createBtn = healingLocator(L.toolbarButtonStrategies(page, ni.createInvoice));
     const ids = [];
@@ -760,10 +796,10 @@ class ReconciliationHubPage {
         createBtn.click(),
       ]);
       expect(rowRes.status(), "FAIL: Create Invoice must create the invoice row").toBeLessThan(300);
-      const invoicePrefix = `${hub.seed.routes.job}${seed.job_id}${hub.seed.routes.invoiceSegment}`;
+      const invoicePrefix = `${hub.seed.routes.job}${jobId}${hub.seed.routes.invoiceSegment}`;
       await page.waitForURL(u => u.pathname.startsWith(invoicePrefix), { timeout: T.slow });
       const id = Number(page.url().split(hub.seed.routes.invoiceSegment)[1].split(/[?#/]/)[0]);
-      Logger.info(`Invoice #${id} created (draft) on job ${seed.job_id}`);
+      Logger.info(`Invoice #${id} created (draft) on job ${jobId}`);
 
       const cellPut = col => r => r.url().includes(hub.api.birdCells) && (r.request().postData() || "").includes(`"columnName":"${col}"`);
       const title = healingLocator(L.placeholderInputStrategies(page, ni.titlePlaceholder));
@@ -813,7 +849,7 @@ class ReconciliationHubPage {
       ids.push(id);
       Logger.success(`Invoice #${id} confirmed ($${ni.amount})`);
     }
-    return { ids, jobId: seed.job_id };
+    return { ids, jobId };
   }
 
   async expectInvoiceStatus(jobId, id, status) {
@@ -888,6 +924,15 @@ class ReconciliationHubPage {
   // Bulk-archives every row matching `term`; checks the API status, the archived count and the toast.
   async archiveRowsMatching(term) {
     await this.search(term);
+    // Added 2026-12-08 (insert-only). On a freshly opened hub the grid still holds the unfiltered rows for a moment
+    // after Enter; reading them then made the archive confirm name invoices other than the searched one.
+    // Every caller archives rows it knows are live, so wait until only matching rows remain.
+    await expect
+      .poll(async () => {
+        const shown = await this.getGridRows();
+        return shown.length > 0 && shown.every(r => String(r.title).includes(term) || String(r.invoice_number).includes(term));
+      }, { message: `FAIL: the hub search must show only rows matching "${term}" before archiving`, timeout: T.ui })
+      .toBe(true);
     const rows = await this.getGridRows();
     if (!rows.length) return 0;
     await this.headerCheckbox.check({ force: true });

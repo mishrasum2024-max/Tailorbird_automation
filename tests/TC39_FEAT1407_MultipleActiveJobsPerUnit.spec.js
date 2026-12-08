@@ -13,24 +13,46 @@ test.use({
 // ── FEAT-1407 Support Multiple Active Jobs per Unit — Release dialog (TC625–TC627, TC630–TC632) ──
 // Added 2026-12-07. A unit can be released into more than one active job; the Release
 // dialog keeps such a unit selectable and shows "Also in renovation under Job #N (status) · View job".
-// MCP-verified live 2026-12-07 (owner session, Test Property 2_The Westerham):
-// - Job A = #3907 "FP type testing" (scopes Bid 1–Bid 4), Job B = #3827 "Automation Job" (no other suite
-//   changes them); Job C = #3906 is only opened read-only (dialog closed, never submitted).
+// MCP-verified live 2026-12-07 (owner session, Test Property 2_The Westerham); jobs re-created 2026-12-08:
+// - Jobs A/B/C are the permanent Unit Interior jobs "MultiActiveJob A/B/C - automation, dont delete"
+//   (fixture/multiActiveJobsPerUnit.json). The daily cleanup of 2026-12-08 deleted the earlier Westerham
+//   jobs, so no job id is stored any more: beforeAll opens each job by its title through the left panel
+//   → Jobs (Contracts & POs) → search → job-ID link, and reads the id from the job URL.
+// - Job A has the scopes Bid 1 and Bid 2; Job C is only opened read-only (dialog closed, never submitted).
 // - Each test uses its own clean units (fixture/multiActiveJobsPerUnit.json) and puts them back to
 //   "Not in Reno" on Jobs A and B before and after the test (UnitTrackerPage.resetUnitOnJobsToNotInReno).
 // - Release = POST /api/jobs/<id>/unit-release; dialog data = GET /api/jobs/<id>/unit-interior-contract-rows.
-// - Job rows are matched by their id "job-<jobId>-u<unitId>", never by title ("Automation Job" is also
-//   part of #3828's title "Automation Job, please don't delete it").
-// - Own spec file on purpose: TC18_UnitInterior.spec.js has a file-level beforeEach that opens job #3828
+// - Job rows are matched by their id "job-<jobId>-u<unitId>", never by title.
+// - Own spec file on purpose: TC18_UnitInterior.spec.js has a file-level beforeEach that opens its own job
 //   before every test, and on slow beta it timed out before these tests began (2026-12-07). These tests
-//   need none of it: each one starts on a blank page, reads the APIs, and opens its own jobs by ID.
+//   need none of it: each one starts on a blank page, reads the APIs, and opens its jobs from the left panel.
 const { UnitTrackerPage: Feat1407UnitTrackerPage } = require('../pages/unitTrackerPage');
 const feat1407 = require('../fixture/multiActiveJobsPerUnit.json');
 
 test.describe('Unit Interior — FEAT-1407 multiple active jobs per unit', () => {
-    const A = feat1407.jobA.id;
-    const B = feat1407.jobB.id;
-    const C = feat1407.jobC.id;
+    // Job ids, read at run time in beforeAll (never stored).
+    let A;
+    let B;
+    let C;
+
+    test.beforeAll(async ({ browser }) => {
+        // 3 jobs opened through the UI on slow beta (60–80s waits each).
+        test.setTimeout(600000);
+        const ctx = await browser.newContext({ storageState: 'sessionState.json', viewport: { width: 1440, height: 900 } });
+        try {
+            const ui = new UnitInteriorPage(await ctx.newPage());
+            A = await ui.openJobByTitle(feat1407.jobA.title);
+            B = await ui.openJobByTitle(feat1407.jobB.title);
+            C = await ui.openJobByTitle(feat1407.jobC.title);
+        } finally {
+            await ctx.close();
+        }
+        expect(new Set([A, B, C]).size, 'FAIL: Jobs A, B and C must be three different jobs').toBe(3);
+        // Unit Tracker search also matches job IDs, so no test unit or search text may be part of one.
+        const inIds = Object.values(feat1407.units).flat().filter(u => [A, B, C].some(id => String(id).includes(u)));
+        expect(inIds, `FAIL: unit numbers/searches ${inIds.join(', ')} are part of a job ID (#${A}, #${B}, #${C}) — pick other units`).toEqual([]);
+        Logger.info(`[FEAT-1407] Job A #${A}, Job B #${B}, Job C #${C}`);
+    });
 
     /** Puts the test's units back to "Not in Reno" on Jobs A and B (precondition + cleanup). */
     async function resetUnits(tracker, labels) {
@@ -118,10 +140,10 @@ test.describe('Unit Interior — FEAT-1407 multiple active jobs per unit', () =>
                 await test.step(`Unit Tracker: one ${u1} unit row with Job A and Job B rows under it`, async () => {
                     const { unit, children } = await tracker.openUnitInTrackerAndExpand(feat1407.propertyName, u1);
                     expect(unit.status, `FAIL: unit ${u1} row must be Released`).toBe(feat1407.released);
-                    for (const job of [feat1407.jobA, feat1407.jobB]) {
-                        const row = jobRowOf(children, job.id, ids[u1]);
-                        expect(row, `FAIL: Job #${job.id} row missing under ${u1}`).toBeTruthy();
-                        expect(row.status, `FAIL: Job #${job.id} row must be Released`).toBe(feat1407.released);
+                    for (const jobId of [A, B]) {
+                        const row = jobRowOf(children, jobId, ids[u1]);
+                        expect(row, `FAIL: Job #${jobId} row missing under ${u1}`).toBeTruthy();
+                        expect(row.status, `FAIL: Job #${jobId} row must be Released`).toBe(feat1407.released);
                     }
                     await tracker.expectVisibleStatus(u1, feat1407.released, feat1407.statusColumn);
                     const snap = await tracker.multiJobUnitSnapshot(u1);
