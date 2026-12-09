@@ -102,6 +102,20 @@ function jobProjectE2EElementStrategies(page) {
         name: "alert role",
         locator: page.getByRole("alert").filter({ hasText: text }),
       },
+      // MCP-verified 2026-12-09 on beta: voiding a contract that has an uninvoiced amount now
+      // auto-approves a change order and toasts "Contract Updated — Automatic change order was
+      // approved and the contract was voided/cancelled." — accepted for the older void toast only.
+      ...(text === "The Contract has been moved to Void/Cancelled status."
+        ? [
+            {
+              name: "css(mantine notification)+text (void via automatic change order)",
+              locator: page.locator(".mantine-Notification-root").filter({
+                hasText:
+                  "Automatic change order was approved and the contract was voided/cancelled.",
+              }),
+            },
+          ]
+        : []),
     ],
     // Project documents
     uploadFilesButton: [
@@ -163,6 +177,32 @@ function jobProjectE2EElementStrategies(page) {
           name: "Void/Cancel Contract",
           exact: true,
         }),
+      },
+    ],
+    // MCP-verified 2026-12-09 on beta: Void/Cancel Contract first calls POST
+    // /api/bird-table/pre-flight-check {action:"void-cancel"}; with an uninvoiced amount it opens
+    // this dialog (Cancel / Proceed) and Proceed then opens the "Void/Cancel Contract" notes modal.
+    voidPreflightDialog: [
+      {
+        name: "role(name)",
+        locator: page.getByRole("dialog", {
+          name: "Complete the following before voiding/cancelling",
+        }),
+      },
+      {
+        name: "role+text",
+        locator: page
+          .getByRole("dialog")
+          .filter({ hasText: "Complete the following before voiding/cancelling" }),
+      },
+    ],
+    voidPreflightProceedButton: [
+      {
+        name: "role",
+        locator: page
+          .getByRole("dialog")
+          .filter({ hasText: "Complete the following before voiding/cancelling" })
+          .getByRole("button", { name: "Proceed", exact: true }),
       },
     ],
   };

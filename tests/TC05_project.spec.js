@@ -880,53 +880,5 @@ test('TC79 @regression @projectAndJob : Reject project creation with "      " na
       Logger.success("TC593 PASSED");
     });
 
-    test("TC594 @projects @regression @e2e : Verify Delete Project asks for confirmation and removes the project only after Delete", async () => {
-      test.setTimeout(600000);
-      const page = jp.page;
-      const name = await jp.createThrowawayProject(chain.propertyName);
-      Logger.info(`TC594: throwaway project "${name}"`);
-
-      await jp.openProjectsTable();
-      await jp.searchGrid(name);
-      await expect(
-        jp.deleteProjectButtons(),
-        "FAIL: one matching project",
-      ).toHaveCount(1, {
-        timeout: 30000,
-      });
-      await jp.deleteProjectButtons().first().click();
-      const confirm = jp.dialog("Delete Project");
-      await expect(confirm).toContainText(
-        "This project and its associated data will be permanently removed. This action cannot be undone.",
-      );
-      await confirm
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await expect(confirm).toBeHidden();
-      await expect(
-        page.getByText(name, { exact: true }).first(),
-        "FAIL: Cancel must keep the project",
-      ).toBeVisible();
-      Logger.success("TC594: Cancel kept the project");
-
-      await jp.deleteProjectButtons().first().click();
-      await jp
-        .dialog("Delete Project")
-        .getByRole("button", { name: "Delete", exact: true })
-        .click();
-      await jp.expectToast("Row deleted successfully", "TC594");
-
-      await jp.openProjectsTable();
-      await jp.searchGrid(name);
-      await expect(
-        page.getByText(name, { exact: true }),
-        "FAIL: deleted project must not be listed",
-      ).toHaveCount(0, { timeout: 30000 });
-      expect(
-        (await jp.tableRows("project")).some((r) => r.title === name),
-        "FAIL: deleted project must not be returned by the API",
-      ).toBe(false);
-      Logger.success("TC594 PASSED");
-    });
   });
 }

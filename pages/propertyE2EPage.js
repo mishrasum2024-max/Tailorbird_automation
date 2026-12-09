@@ -155,12 +155,64 @@ class PropertyE2EPage {
     return response.status();
   }
 
+  /**
+   * Clicks the row trash icon once and returns the DELETE /api/bird-table/rows status.
+   * MCP-verified 2026-12-09 on beta: the trash icon no longer opens "Delete Property"; it calls
+   * POST /api/bird-table/pre-delete-check and then
+   *  - no warnings → deletes straight away (toast "Row deleted successfully"), no dialog;
+   *  - warnings → "Complete the following before deleting" (Cancel / Proceed Anyway); Proceed
+   *    Anyway sends the DELETE (refused 400 when the property has a finalized contract).
+   * If the older "Delete Property" dialog shows instead, it is confirmed with confirmDelete().
+   */
+  async deleteViaRowTrash(rgrow) {
+    const warningDialog = healingLocator(this.s.preDeleteWarningDialog).first();
+    const deleteCall = this.page
+      .waitForResponse(
+        r =>
+          r.url().includes("/api/bird-table/rows") &&
+          r.request().method() === "DELETE",
+        { timeout: 60000 }
+      )
+      .catch(() => null);
+    await this.rowDeleteButton(rgrow).click();
+    const outcome = await Promise.race([
+      deleteCall.then(r => (r ? "deleted" : "nothing")),
+      warningDialog
+        .waitFor({ state: "visible", timeout: 60000 })
+        .then(() => "warnings", () => "nothing"),
+      this.deleteDialog
+        .waitFor({ state: "visible", timeout: 60000 })
+        .then(() => "dialog", () => "nothing"),
+    ]);
+    if (outcome === "dialog") return this.confirmDelete();
+    if (outcome === "warnings") {
+      const warning = (await warningDialog.innerText()).replace(/\s+/g, " ").trim();
+      Logger.info(`Delete warning shown: "${warning}" — clicking Proceed Anyway`);
+      await healingLocator(this.s.preDeleteProceedAnywayButton).first().click();
+    }
+    const response = await deleteCall;
+    if (!response)
+      throw new Error("the trash icon sent no DELETE request and showed no dialog");
+    return response.status();
+  }
+
   /** Best-effort teardown for a test-owned property (never throws). */
   async deletePropertyQuietly(name) {
     try {
       if (!(await this.getPropertyRecord(name))) return;
       const rgrow = await this.findListingRow(name);
       if (rgrow === null) throw new Error("row not found in listing");
+      // 2026-12-09: the trash icon no longer opens "Delete Property" — delete through
+      // deleteViaRowTrash() (it also handles that older dialog), so the steps below are not reached.
+      const trashStatus = await this.deleteViaRowTrash(rgrow);
+      if (trashStatus < 300) {
+        Logger.success(`Cleanup: property "${name}" deleted (HTTP ${trashStatus})`);
+      } else {
+        Logger.info(
+          `Cleanup: delete of "${name}" refused (HTTP ${trashStatus}) — it has a finalized contract; left for the daily cleanup`
+        );
+      }
+      return;
       await this.openDeleteDialog(rgrow);
       const status = await this.confirmDelete();
       if (status < 300) {

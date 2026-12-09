@@ -105,6 +105,32 @@ function propertyE2EElementStrategies(page) {
       },
       { name: "text", locator: deleteDialog.getByText(name, { exact: true }) },
     ],
+    // MCP-verified 2026-12-09 on beta: the row trash icon no longer opens "Delete Property". It calls
+    // POST /api/bird-table/pre-delete-check; with no warnings it deletes straight away (no dialog),
+    // with warnings (e.g. approved contracts) it opens this dialog with Cancel / Proceed Anyway.
+    preDeleteWarningDialog: [
+      {
+        name: "role(name)",
+        locator: page.getByRole("dialog", {
+          name: "Complete the following before deleting",
+        }),
+      },
+      {
+        name: "role+text",
+        locator: page
+          .getByRole("dialog")
+          .filter({ hasText: "Complete the following before deleting" }),
+      },
+    ],
+    preDeleteProceedAnywayButton: [
+      {
+        name: "role",
+        locator: page
+          .getByRole("dialog")
+          .filter({ hasText: "Complete the following before deleting" })
+          .getByRole("button", { name: "Proceed Anyway", exact: true }),
+      },
+    ],
     searchInput: [
       {
         name: "role",

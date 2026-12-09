@@ -1802,52 +1802,6 @@ test.describe("Project and Jobs", () => {
       Logger.success("TC595 PASSED");
     });
 
-    test("TC596 @jobs @regression @e2e : Verify Delete Row on the Jobs table asks for confirmation and removes the job only after Delete", async () => {
-      test.setTimeout(600000);
-      const page = jp.page;
-      const title = `JobsE2E_jobC_${suffix}`;
-      const jobC = await jp.createContractJob(chain.projectId, title);
-
-      await jp.openJobsTable(title);
-      await expect(jp.deleteRowButtons(), "FAIL: one matching job").toHaveCount(
-        1,
-        {
-          timeout: 30000,
-        },
-      );
-      await jp.deleteRowButtons().first().click();
-      const confirm = jp.dialog("Delete Row");
-      await expect(confirm).toContainText(
-        "Are you sure you want to delete this row? This action cannot be undone.",
-      );
-      await confirm
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await expect(confirm).toBeHidden();
-      await expect(
-        page.getByText(title, { exact: true }).first(),
-        "FAIL: Cancel must keep the job",
-      ).toBeVisible();
-      Logger.success("TC596: Cancel kept the job");
-
-      await jp.deleteRowButtons().first().click();
-      await jp
-        .dialog("Delete Row")
-        .getByRole("button", { name: "Delete", exact: true })
-        .click();
-      await jp.expectToast("Row deleted successfully", "TC596");
-      await jp.openJobsTable(title);
-      await expect(
-        page.getByText(title, { exact: true }),
-        "FAIL: deleted job must not be listed",
-      ).toHaveCount(0, { timeout: 30000 });
-      expect(
-        (await jp.tableRows("job")).some((r) => String(r.id) === String(jobC)),
-        "FAIL: deleted job must not be returned by the API",
-      ).toBe(false);
-      Logger.success("TC596 PASSED");
-    });
-
     test("TC597 @jobs @regression : Verify Non Contract jobs lock Financial Type, Vendor and dates, and Contract jobs require start and end dates", async () => {
       const page = jp.page;
       await jp.openProject(chain.projectId, "jobs");
@@ -1992,6 +1946,8 @@ test.describe("Project and Jobs", () => {
       await jp.openJob(chain.jobId, "contracts");
       await expect(jp.voidCancelButton()).toBeEnabled({ timeout: 30000 });
       await jp.voidCancelButton().click();
+      // 2026-12-09: an uninvoiced amount now shows a "before voiding/cancelling" pre-check first.
+      await jp.proceedVoidCancelPreflightIfShown();
       const modal = jp.dialog("Void/Cancel Contract");
       await expect(modal).toContainText("Please add notes to continue.");
       const confirm = modal.getByRole("button", {

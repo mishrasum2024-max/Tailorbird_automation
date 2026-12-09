@@ -357,6 +357,35 @@ class JobProjectE2EPage {
     return healingLocator(this.s.voidCancelButton).first();
   }
 
+  /**
+   * Call right after clicking Void/Cancel Contract. MCP-verified 2026-12-09 on beta: a contract
+   * with an uninvoiced amount first shows "Complete the following before voiding/cancelling"
+   * (Cancel / Proceed); Proceed opens the usual "Void/Cancel Contract" notes modal. Clicks
+   * Proceed when that pre-check shows; returns false (does nothing) when the notes modal opens
+   * directly or neither appears.
+   */
+  async proceedVoidCancelPreflightIfShown() {
+    const preflight = healingLocator(this.s.voidPreflightDialog).first();
+    const notesModal = this.dialog("Void/Cancel Contract");
+    const first = await Promise.race([
+      preflight
+        .waitFor({ state: "visible", timeout: 30000 })
+        .then(() => "preflight", () => null),
+      notesModal
+        .waitFor({ state: "visible", timeout: 30000 })
+        .then(() => "notes", () => null),
+    ]);
+    if (first !== "preflight") return false;
+    const warning = (await preflight.innerText()).replace(/\s+/g, " ").trim();
+    Logger.info(`Void/Cancel pre-check shown: "${warning}" — clicking Proceed`);
+    await healingLocator(this.s.voidPreflightProceedButton).first().click();
+    await expect(
+      preflight,
+      'FAIL: "Complete the following before voiding/cancelling" must close after Proceed'
+    ).toBeHidden({ timeout: 15000 });
+    return true;
+  }
+
   async openJobsTable(searchTerm) {
     await this.gotoListPage("/jobs");
     await this.searchGrid(searchTerm);

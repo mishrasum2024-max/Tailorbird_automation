@@ -182,10 +182,37 @@ class BidPage {
     // that only commits its parsed value on blur — without this, the field can silently
     // save as blank ("-") even though fill() visibly populated the text.
     await loc.bidDueDateInput.press("Tab");
+    // 2026-12-09: the field now keeps only MM/DD/YYYY — re-enter the date in that format if needed.
+    await this.ensureBidDueDateEntered(loc.bidDueDateInput, data.bidDueDate);
 
     Logger.step("Submitting Create Bid form...");
     await loc.submitBidButton.click();
     Logger.success("Create Bid form submitted");
+  }
+
+  /**
+   * MCP-verified 2026-12-09 on beta: "Bid Due Date" (Create Bid and Edit Bid dialogs) is a Mantine
+   * DateInput that only accepts MM/DD/YYYY. A typed YYYY-MM-DD is dropped on blur (the bid is saved
+   * with no due date → Overview "-") and does not enable "Save Changes" in Edit Bid. When the field
+   * does not already show the date as MM/DD/YYYY, re-enter it in that format, blur, and check it stuck.
+   * @param {import('@playwright/test').Locator} input
+   * @param {string} isoDate YYYY-MM-DD
+   * @returns {Promise<boolean>} true when the date had to be re-entered
+   */
+  async ensureBidDueDateEntered(input, isoDate) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || "").trim());
+    if (!m) return false;
+    const usDate = `${m[2]}/${m[3]}/${m[1]}`;
+    if ((await input.inputValue().catch(() => "")).trim() === usDate) return false;
+    Logger.info(
+      `[BidDueDate] Field did not take "${isoDate}" — entering it as ${usDate} (MM/DD/YYYY)`
+    );
+    await input.fill(usDate);
+    await input.press("Tab");
+    await expect(input, `FAIL: Bid Due Date must keep ${usDate}`).toHaveValue(usDate, {
+      timeout: 5000,
+    });
+    return true;
   }
 
   async waitForBidDetailPage() {
@@ -285,6 +312,8 @@ class BidPage {
     Logger.info('"Save Changes" correctly disabled before any edit');
 
     await loc.editBidDueDateInput.fill(newDueDate);
+    // 2026-12-09: the field now keeps only MM/DD/YYYY — re-enter the date in that format if needed.
+    await this.ensureBidDueDateEntered(loc.editBidDueDateInput, newDueDate);
     await this.page.waitForTimeout(300);
     await expect(loc.editSaveChangesBtn).toBeEnabled();
     Logger.info('"Save Changes" enabled after due date filled');
