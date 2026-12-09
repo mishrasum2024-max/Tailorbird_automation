@@ -28,6 +28,10 @@ async function ensureInvoiceDateSet(page, { timeout = 15000 } = {}) {
     .locator(
       'xpath=following-sibling::*[1]//button[@data-dates-input="true"]'
     );
+  // 2026-12-09: Invoice Date is now an <input> (Mantine DateInput), not a button — pick the date
+  // from its calendar. null means the older button layout is shown, so the code below handles it.
+  const pickedFromCalendar = await ensureInvoiceDateSetFromCalendar(page, { timeout });
+  if (pickedFromCalendar !== null) return pickedFromCalendar;
 
   const present = await trigger
     .waitFor({ state: "visible", timeout })
@@ -90,6 +94,96 @@ async function ensureInvoiceDateSet(page, { timeout = 15000 } = {}) {
     .toBe(false);
   Logger.success(
     `[InvoiceDate] Set to "${(await trigger.innerText()).trim()}".`
+  );
+  return true;
+}
+
+/**
+ * Sets Invoice Date by picking today in the field's calendar — the date is never typed in.
+ *
+ * MCP-verified 2026-12-09 on job 4304, draft invoice #42340: the field is now a Mantine DateInput —
+ * <p>Invoice Date:</p> followed by <input data-dates-input="true" placeholder="Select invoice date">,
+ * whose value is "" while no date is set (the old button + placeholder span are gone). Clicking it
+ * opens the same calendar as before: [data-dates-dropdown="true"] with a button[data-today="true"].
+ * Confirm Invoice stays disabled until a date is set.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {{ timeout?: number }} [options] how long to wait for the field to render
+ * @returns {Promise<boolean|null>} true when the invoice has a date after the call; false when the
+ *   field is not shown or is read-only; null when the older button layout is shown instead (left to
+ *   ensureInvoiceDateSet's button flow)
+ */
+async function ensureInvoiceDateSetFromCalendar(page, { timeout = 15000 } = {}) {
+  const label = page.getByText("Invoice Date:", { exact: true }).first();
+  const field = label.locator(
+    'xpath=following-sibling::*[1]//input[@data-dates-input="true"]'
+  );
+  const olderButton = label.locator(
+    'xpath=following-sibling::*[1]//button[@data-dates-input="true"]'
+  );
+
+  const shown = await field
+    .or(olderButton)
+    .first()
+    .waitFor({ state: "visible", timeout })
+    .then(() => true)
+    .catch(() => false);
+  if (!shown) {
+    Logger.info("[InvoiceDate] Invoice Date field not shown — skipping.");
+    return false;
+  }
+  if (!(await field.isVisible().catch(() => false))) return null;
+
+  // A non-draft (submitted/approved) invoice renders the field read-only — never touch it.
+  if (!(await field.isEditable().catch(() => false))) {
+    Logger.info("[InvoiceDate] Invoice Date field is read-only — skipping.");
+    return false;
+  }
+
+  const currentValue = async () =>
+    (await field.inputValue().catch(() => "")).trim();
+  if (await currentValue()) {
+    Logger.info(`[InvoiceDate] Already set to "${await currentValue()}".`);
+    return true;
+  }
+
+  Logger.step("Setting Invoice Date to today from the calendar");
+  const saved = page
+    .waitForResponse(
+      r =>
+        r.request().method() === "PUT" &&
+        r.url().includes("/api/bird-table/cells") &&
+        (r.request().postData() || "").includes('"columnName":"invoice_date"'),
+      { timeout: 20000 }
+    )
+    .catch(() => null);
+
+  // Same guard as the button flow: a click right after a grid edit can only blur the open cell
+  // editor, so re-click the field until the calendar is showing.
+  const todayBtn = page
+    .locator('[data-dates-dropdown="true"]:visible button[data-today="true"]')
+    .first();
+  await expect(async () => {
+    if (!(await todayBtn.isVisible())) {
+      await field.scrollIntoViewIfNeeded();
+      await field.click();
+    }
+    await expect(todayBtn).toBeVisible({ timeout: 3000 });
+  }, "FAIL: Invoice Date calendar must open").toPass({ timeout: 30000 });
+  await todayBtn.click();
+
+  const res = await saved;
+  if (res) {
+    expect(res.status(), "FAIL: Invoice Date must be saved").toBeLessThan(300);
+  }
+  await expect
+    .poll(currentValue, {
+      message: "FAIL: Invoice Date still empty after picking today in the calendar",
+      timeout: 10000,
+    })
+    .not.toBe("");
+  Logger.success(
+    `[InvoiceDate] Set to "${await currentValue()}" from the calendar.`
   );
   return true;
 }
@@ -198,6 +292,7 @@ async function reloadIfConfirmStale(page) {
 
 module.exports = {
   ensureInvoiceDateSet,
+  ensureInvoiceDateSetFromCalendar,
   ensureInvoiceTitleSet,
   ensureInvoiceTitleAndDateSet,
 };
