@@ -14,6 +14,13 @@ const FINANCIAL_COLS = [
   "Remaining Contract Amount",
   "Invoiced Amount",
 ];
+// Added 2026-12-09 (insert-only): CapEx standard column labels renamed "… Contract Amount" →
+// "… Committed Amount" — see alignContractColumnLabels(). [old label, label the app shows now].
+const CONTRACT_TO_COMMITTED_LABELS = [
+  ["Original Contract Amount", "Original Committed Amount"],
+  ["Current Contract Amount", "Current Committed Amount"],
+  ["Remaining Contract Amount", "Remaining Committed Amount"],
+];
 
 class CapexPage {
   constructor(page) {
@@ -97,6 +104,8 @@ class CapexPage {
   async waitForShellReady() {
     await this.page.waitForLoadState("domcontentloaded");
     await expect(this.page.locator("main")).toBeVisible({ timeout: 15000 });
+    // Added 2026-12-09 (insert-only): recover from the app's own "Error Loading Data" state first.
+    await this.recoverFromGridLoadError();
     await expect(this.l.columnHeaders.first()).toBeVisible({ timeout: 40000 });
     await this.forceGridFullWidth();
     // Wait for financial rows to render (middle pane has 8–9 cells per row).
@@ -126,6 +135,53 @@ class CapexPage {
       await rowsRendered(45000);
     }
     await this.page.waitForTimeout(600);
+  }
+
+  /**
+   * Added 2026-12-09 (insert-only). Seen in a local headed run (trace + error-context): beta answered
+   * GET /api/bird-table?table_name=capex_tracker with a transient 400 ("Unable to save the changes.
+   * Please check your input and try again.") and the page showed its own alert "Error Loading Data" /
+   * "HTTP error! status: 400" (buttons "Retry" and "Refresh Page") instead of the grid, so
+   * waitForShellReady's header wait burned 40s and failed. A reload re-runs the request (the app's own
+   * "Refresh Page"). Acts ONLY while that error alert is on screen — a grid that is loading, loaded, or
+   * legitimately empty is left alone — and never throws: the caller's existing header assertion decides.
+   */
+  async recoverFromGridLoadError({ attempts = 3 } = {}) {
+    const header = this.l.columnHeaders.first();
+    const loadError = this.page
+      .getByRole("alert")
+      .filter({ hasText: "Error Loading Data" })
+      .first();
+    // Also seen in a local run (trace, 2026-12-09): beta was redeployed mid-run, the page asked for a
+    // JS chunk of the previous build ("Failed to load chunk /_next/static/chunks/….js", 404) and the
+    // app rendered its crash page — heading "Application Error" / "A critical error occurred. Our team
+    // has been notified." — without ever requesting the grid. A reload loads the new build.
+    const appCrash = this.page
+      .getByRole("heading", { name: "Application Error", level: 1 })
+      .first();
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const settled = await header
+        .or(loadError)
+        .or(appCrash)
+        .first()
+        .waitFor({ state: "visible", timeout: 40000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!settled) return;
+      if (await header.isVisible().catch(() => false)) return;
+      const showsLoadError = await loadError.isVisible().catch(() => false);
+      const showsAppCrash = await appCrash.isVisible().catch(() => false);
+      if (!showsLoadError && !showsAppCrash) return;
+      const detail = showsLoadError
+        ? (await loadError.innerText().catch(() => "")).replace(/\s+/g, " ").trim()
+        : "Application Error (app crash page)";
+      Logger.info(
+        `CapEx grid shows "${detail}" — reloading to re-run the request (${attempt}/${attempts})`
+      );
+      await this.page
+        .reload({ waitUntil: "domcontentloaded" })
+        .catch(() => {});
+    }
   }
 
   // ─── Year selector ──────────────────────────────────────────────────────────
@@ -255,6 +311,48 @@ class CapexPage {
   async getColumnHeaders() {
     const texts = await this.l.columnHeaders.allTextContents();
     return texts.map(t => t.trim()).filter(Boolean);
+  }
+
+  /**
+   * Added 2026-12-09 (insert-only). MCP-verified on beta (org 9169, same org as sessionState.json):
+   * the CapEx tracker's STANDARD column labels changed from "… Contract Amount" to "… Committed
+   * Amount" — GET /api/table-view-config?labels=1&tableName=capex_tracker returns standardLabel
+   * "Original Committed Amount" / "Current Committed Amount" / "Remaining Committed Amount" with
+   * orgLabel and userLabel null, identically on the Properties, Fund and Region tabs (column keys are
+   * unchanged: original_contract_amount, …). A product rename, not a label left by a test.
+   *
+   * 1. Re-reads the header row (up to `timeout`) until each of those three columns is there under
+   *    either label and "Actions" is last — the header row renders progressively — and refreshes
+   *    `headers` IN PLACE with that read (only when it is complete or longer than what the caller had).
+   * 2. Swaps each old label in `expectedCols` (IN PLACE) for the label the grid shows: the new one,
+   *    unless the old one is what is on screen (so a revert of the rename still passes).
+   * Never throws — the caller's own existing assertions still decide pass/fail.
+   * @param {string[]} expectedCols  the test's expected column list (mutated)
+   * @param {string[]} headers       the header list the test asserts on (mutated)
+   */
+  async alignContractColumnLabels(expectedCols, headers, { timeout = 20000 } = {}) {
+    const isComplete = h =>
+      CONTRACT_TO_COMMITTED_LABELS.every(
+        ([oldLabel, newLabel]) => h.includes(oldLabel) || h.includes(newLabel)
+      ) && h[h.length - 1] === "Actions";
+    const deadline = Date.now() + timeout;
+    let fresh = await this.getColumnHeaders().catch(() => []);
+    while (!isComplete(fresh) && Date.now() < deadline) {
+      await this.page.waitForTimeout(1000);
+      await this.forceGridFullWidth();
+      fresh = await this.getColumnHeaders().catch(() => []);
+    }
+    if (isComplete(fresh) || fresh.length > headers.length) {
+      headers.splice(0, headers.length, ...fresh);
+    }
+    for (const [oldLabel, newLabel] of CONTRACT_TO_COMMITTED_LABELS) {
+      const i = expectedCols.indexOf(oldLabel);
+      if (i !== -1 && !headers.includes(oldLabel)) expectedCols[i] = newLabel;
+    }
+    Logger.info(
+      `alignContractColumnLabels: headerRowComplete=${isComplete(headers)}, expecting [${expectedCols.join(" | ")}]`
+    );
+    return headers;
   }
 
   async getDataRowCount() {
@@ -1141,6 +1239,21 @@ class CapexPage {
     // const continueButton = dialog.getByRole('button', { name: 'Continue' });
     // await expect(continueButton).toBeEnabled();
     // await continueButton.click();
+
+    // Added 2026-12-09 (insert-only): trace-verified (TC296, local headed run) — "Continue" was clicked
+    // at 47.7s, the badge below was read 0.2s later, and the new revision's data (GET bird-table
+    // budget_revision row_id=…) only arrived at 49.4s, so draftBadge=false and kpiCount=0. The
+    // `isVisible({ timeout })` below is a one-shot check (Playwright ignores that timeout), so wait for
+    // the badge and for the KPI cards to fill first. Never throws — the reads below still decide.
+    await this.l.revisionDraftBadge
+      .waitFor({ state: "visible", timeout: 30000 })
+      .catch(() => {});
+    for (let i = 0; i < 20; i++) {
+      const kpiNow = await this.getRevisionModalKpiValues().catch(() => ({}));
+      if (Object.values(kpiNow).filter(v => v !== null).length >= minKpis)
+        break;
+      await this.page.waitForTimeout(1000);
+    }
 
     const draftBadge = await this.l.revisionDraftBadge
       .isVisible({ timeout: 5000 })

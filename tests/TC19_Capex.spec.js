@@ -27,6 +27,23 @@ test.describe("CapEx Page", () => {
   test.beforeEach(async ({ page }) => {
     capex = new CapexPage(page);
     await capex.goto();
+    // Added 2026-12-09 (insert-only): local headed run (trace) — beta answered the page's start-up
+    // calls (organization/current, profile, user/organizations, authorization/check) with transient
+    // 400s; the left panel then stays EMPTY ("Get Help" only, no Pin/Unpin) and the hover-based
+    // expander below failed 3 × 45s (TC295). Pin with the recovery-first guard first (reloads when the
+    // panel is not pinnable). If it had to reload, let the CapEx grid settle again before the test.
+    await page
+      .evaluate(() => {
+        window.__tc19BeforePinGuard = true;
+      })
+      .catch(() => {});
+    await require("../utils/leftPanelPinGuard").ensureLeftPanelPinnedRobust(
+      page
+    );
+    const reloadedByPinGuard = !(await page
+      .evaluate(() => window.__tc19BeforePinGuard === true)
+      .catch(() => false));
+    if (reloadedByPinGuard) await capex.waitForShellReady();
     await ensureLeftPanelExpanded(page);
   });
 
@@ -313,6 +330,9 @@ test.describe("CapEx Page", () => {
     // relabelled "Invoiced Amount" to "Invoice Amount - YTD" (MCP-verified headed on the
     // Properties / Fund / Region tabs; "Invoice Amount - Lifetime" is a separate, new column).
     FUND_COLS[FUND_COLS.indexOf("Invoiced Amount")] = "Invoice Amount - YTD";
+    // Added 2026-12-09 (insert-only): "… Contract Amount" columns are now "… Committed Amount"
+    // (MCP-verified standard labels) — settle the header row, then expect the labels shown.
+    await capex.alignContractColumnLabels(FUND_COLS, info.headers);
     for (const col of FUND_COLS) {
       if (
         col === "Remaining Contract Amount" &&
@@ -460,6 +480,8 @@ test.describe("CapEx Page", () => {
     // Added 2026-11-19 (insert-only): "Invoiced Amount" is now "Invoice Amount - YTD" (see TC295).
     REGION_COLS[REGION_COLS.indexOf("Invoiced Amount")] =
       "Invoice Amount - YTD";
+    // Added 2026-12-09 (insert-only): "… Contract Amount" columns are now "… Committed Amount" (see TC295).
+    await capex.alignContractColumnLabels(REGION_COLS, info.headers);
     for (const col of REGION_COLS) {
       if (
         col === "Remaining Contract Amount" &&
@@ -716,6 +738,8 @@ test.describe("CapEx Page", () => {
     ];
     // Added 2026-11-19 (insert-only): "Invoiced Amount" is now "Invoice Amount - YTD" (see TC295).
     EXPECTED[EXPECTED.indexOf("Invoiced Amount")] = "Invoice Amount - YTD";
+    // Added 2026-12-09 (insert-only): "… Contract Amount" columns are now "… Committed Amount" (see TC295).
+    await capex.alignContractColumnLabels(EXPECTED, headers);
     for (const col of EXPECTED) {
       if (
         col === "Remaining Contract Amount" &&
@@ -936,6 +960,9 @@ test.describe("CapEx Page", () => {
     page,
   }) => {
     Logger.step("TC304: Search functionality");
+    // Added 2026-12-09 (insert-only): headroom over the 280s config default — this test runs ~10
+    // searches plus a CapEx page load (a cold load alone measured 13–26s); CI runners are slower.
+    test.setTimeout(420000);
 
     const rowsBefore = await capex.getDataRowCount();
     const obBefore = (await capex.getTotalRowValues())?.["Original Budget"]
@@ -987,6 +1014,19 @@ test.describe("CapEx Page", () => {
       Logger.info(
         `TC304: "${chars.slice(0, 30)}" — no error alerts, URL intact ✓`
       );
+      // Added 2026-12-09 (insert-only): MCP-verified — every one of these strings matches nothing, and a
+      // search with no matches swaps the grid for the "No capex trackers added yet" empty state (0 column
+      // headers). That is the app's normal empty state, not a crash: clearing the search brings the full
+      // grid back in 0.6–1.0s (checked for all 4 strings), whereas the full page reload below costs
+      // 13–26s per iteration just to show the header again — 4 of them pushed this test past its 280s
+      // limit in CI. Clear first; the existing reload below stays as the fallback if the grid really
+      // does not come back.
+      await capex.l.searchInput.fill("").catch(() => {});
+      await capex.l.searchInput.press("Enter").catch(() => {});
+      await capex.l.columnHeaders
+        .first()
+        .waitFor({ state: "visible", timeout: 15000 })
+        .catch(() => {});
       // If the grid unmounted completely, re-navigate so the next iteration works.
       // Avoid capex.goto() here — waitForShellReady() throws hard after a crash.
       const headerVisible = await capex.l.columnHeaders
@@ -1510,6 +1550,9 @@ test.describe("CapEx Page", () => {
       });
       const page = await ownerContext.newPage();
       await page.goto(process.env.DASHBOARD_URL, { waitUntil: "load" });
+      // Added 2026-12-09 (insert-only): recovery-first sidebar pin before the hover-based expander
+      // (same documented CI failure mode as TC609 — see utils/leftPanelPinGuard.js).
+      await require("../utils/leftPanelPinGuard").ensureLeftPanelPinnedRobust(page);
       await ensureLeftPanelExpanded(page);
       capex = new CapexE2EPage(page);
       props = new PropertyE2EPage(page);
@@ -1733,6 +1776,13 @@ test.describe("CapEx Page", () => {
       const amount = () => 5 + Math.floor(Math.random() * 6); // $5–$10 only (user rule 2026-11-24)
 
       await page.goto(process.env.DASHBOARD_URL, { waitUntil: "load" });
+      // Added 2026-12-09 (insert-only): MCP-verified — while GET /api/organization/current is slow or
+      // failed, the left panel renders full width with NO nav items and neither "Pin sidebar" nor
+      // "Unpin sidebar", so ensureLeftPanelExpanded's hover path can never succeed (the CI failure:
+      // 3 × 45s waiting for "Pin sidebar"); only a reload recovers a failed one. The recovery-first
+      // guard (reloads up to 3×) was called AFTER the expander, so it never ran. Call it first, as
+      // TC05/TC06 do — the expander below then finds the panel pinned and returns immediately.
+      await ensureLeftPanelPinnedRobust(page);
       await ensureLeftPanelExpanded(page);
       await ensureLeftPanelPinnedRobust(page);
 

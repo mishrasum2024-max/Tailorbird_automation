@@ -206,6 +206,21 @@ class UnitTrackerPage {
   // ---------- Data access ----------
 
   async fetchAllRowsFromApi() {
+    // 2026-12-09: beta can answer a one-off 400 here (the "organization_membership" org-null blip,
+    // trace-captured the same day on CapEx; same blip _feat1407Retry documents). Up to 3 extra tries,
+    // 5s apart; a 200 returns at once, and the original call below stays the final, asserted attempt.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const retryRes = await this.page.request
+        .get(
+          `${this.baseUrl}/api/bird-table?table_name=unit_tracker&property_id=${this.propertyId}&all_rows=true`
+        )
+        .catch(() => null);
+      if (retryRes && retryRes.status() === 200) return (await retryRes.json()).rows;
+      Logger.info(
+        `Unit Tracker all-rows API answered ${retryRes ? retryRes.status() : "no response"} (attempt ${attempt}/3) — retrying in 5s`
+      );
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
     const res = await this.page.request.get(
       `${this.baseUrl}/api/bird-table?table_name=unit_tracker&property_id=${this.propertyId}&all_rows=true`
     );
@@ -552,6 +567,20 @@ class UnitTrackerPage {
   }
 
   async applyDateFilter(fromText, toText) {
+    // MCP-verified 2026-12-09 (Unit Tracker → Filter → Reno Date): the From/To date inputs now take
+    // MM/DD/YYYY. A typed "June 1, 2026" is not parsed and is cleared on blur; "06/01/2026" is kept as
+    // typed. Convert whatever the caller passes (MM/DD/YYYY, YYYY-MM-DD or a date text) to MM/DD/YYYY.
+    const toFieldDate = text => {
+      const s = String(text ?? "").trim();
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
+      const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (iso) return `${iso[2]}/${iso[3]}/${iso[1]}`;
+      const parsed = new Date(s);
+      if (Number.isNaN(parsed.getTime())) return s;
+      return `${String(parsed.getMonth() + 1).padStart(2, "0")}/${String(parsed.getDate()).padStart(2, "0")}/${parsed.getFullYear()}`;
+    };
+    fromText = toFieldDate(fromText);
+    toText = toFieldDate(toText);
     const f = data.filter;
     Logger.step(`Filter ${f.dateGroup} ${fromText} – ${toText}`);
     const from = healingLocator(
@@ -919,6 +948,30 @@ class UnitTrackerPage {
   }
 
   async verifyUnitStatus(label, expectedStatus) {
+    // 2026-12-09 (user-directed): when acceptedStatuses is set (only TC501's precondition sets it), the
+    // unit may be in ANY Unit Tracker status. MCP-verified on property 5759: the unit's status is the
+    // FEAT-1407 roll-up of its job rows (106 went "In Progress" → "Released" once both jobs were
+    // Released), and TC18 TC284 moves 106's "Automation Job" row between In Progress and Completed.
+    if (Array.isArray(this.acceptedStatuses)) {
+      const liveUnit = (await this.visibleRows()).find(
+        r => r.label === label && r.kind === "unit"
+      );
+      expect(liveUnit, `FAIL: Unit "${label}" not in the grid`).toBeTruthy();
+      Logger.info(
+        `Current status of ${label}: "${liveUnit.status}" (any of ${this.acceptedStatuses.join(" / ")} is accepted)`
+      );
+      expect(
+        this.acceptedStatuses,
+        `FAIL: Status of ${label} ("${liveUnit.status}") is not a Unit Tracker status`
+      ).toContain(liveUnit.status);
+      await expect(
+        this.grid
+          .getByRole("gridcell", { name: liveUnit.status, exact: true })
+          .first(),
+        `FAIL: "${liveUnit.status}" not shown in the grid`
+      ).toBeVisible();
+      return liveUnit;
+    }
     const unit = (await this.visibleRows()).find(
       r => r.label === label && r.kind === "unit"
     );
@@ -938,6 +991,23 @@ class UnitTrackerPage {
   }
 
   async verifySubRecordsStatus(children, expectedStatus) {
+    // 2026-12-09 (user-directed): see verifyUnitStatus — with acceptedStatuses set, every sub record
+    // may be in ANY Unit Tracker status (other suites change these job rows).
+    if (Array.isArray(this.acceptedStatuses)) {
+      for (const child of children) {
+        Logger.info(
+          `Sub record "${child.label}": "${child.status}" (any of ${this.acceptedStatuses.join(" / ")} is accepted)`
+        );
+        expect(
+          this.acceptedStatuses,
+          `FAIL: Sub record "${child.label}" ("${child.status}") is not a Unit Tracker status`
+        ).toContain(child.status);
+      }
+      Logger.success(
+        `All ${children.length} sub records have a Unit Tracker status`
+      );
+      return;
+    }
     for (const child of children) {
       Logger.info(`Sub record "${child.label}": "${child.status}"`);
       expect(
@@ -1426,6 +1496,22 @@ class UnitTrackerPage {
   // ---------- Contract → Units tab ----------
 
   async contractUnitRowsFromApi(jobId, label = data.moveDates.unitLabel) {
+    // 2026-12-09 (TC565 CI: job 7496 answered 400): MCP-verified this API answers 200 for a job that
+    // does not exist and 403 for a bad id, so a 400 is the beta org-null blip, not a test-data problem.
+    // Up to 3 extra tries, 5s apart; a 200 returns at once, the original call below stays the final one.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const retryRes = await this.page.request
+        .get(
+          `${this.baseUrl}/api/bird-table?table_name=${data.moveDates.contractUnitsTable}&layout=table&jobId=${jobId}`
+        )
+        .catch(() => null);
+      if (retryRes && retryRes.status() === 200)
+        return (await retryRes.json()).rows.filter(r => String(r.unit_name) === label);
+      Logger.info(
+        `Contract Units API of job ${jobId} answered ${retryRes ? retryRes.status() : "no response"} (attempt ${attempt}/3) — retrying in 5s`
+      );
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
     const res = await this.page.request.get(
       `${this.baseUrl}/api/bird-table?table_name=${data.moveDates.contractUnitsTable}&layout=table&jobId=${jobId}`
     );

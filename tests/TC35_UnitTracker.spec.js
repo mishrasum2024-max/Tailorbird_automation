@@ -193,6 +193,16 @@ test.describe("Unit Tracker", () => {
           `FAIL: could not restore "${unitTrackerData.subRecordToUpdate}" to "${unitTrackerData.subRecordExpectedStatus}"`
         ).toBe(unitTrackerData.subRecordExpectedStatus);
       }
+      // 2026-12-09 (user-directed, MCP-verified on property 5759): unit 106's status is the FEAT-1407
+      // roll-up of its job rows (it went "In Progress" → "Released" once both jobs were Released), and
+      // "Automation Job, please don't delete it" is TC18 TC284's record, which TC284 moves between
+      // "In Progress" and "Completed". So the unit and its sub records may be in ANY Unit Tracker
+      // status — the status checks below accept every one of statusOptions (only this test's own
+      // record above is put back to its starting status, because this test cycles it).
+      unitTracker.acceptedStatuses = [...unitTrackerData.statusOptions];
+      Logger.info(
+        `${unitTrackerData.unitLabel} and its sub records: any of ${unitTracker.acceptedStatuses.join(" / ")} is accepted`
+      );
     });
     let children;
     await test.step(`Open Unit tracker, select "${unitTrackerData.propertyName}" and click on ${unitTrackerData.unitLabel}`, async () => {
@@ -935,12 +945,8 @@ test.describe("Unit Tracker — FEAT-1407 multiple active jobs per unit", () => 
       const pick = tree
         .filter(t => !feat1407.rollupUiAvoidUnits.includes(t.unit.hierarchy_label))
         .find(t => t.jobs.filter(j => j.job.status && j.job.status !== nir).length >= 2);
-      if (!pick) {
-        const note = "[TC633] No multi-job unit outside the avoided units — UI check skipped";
-        Logger.error(note);
-        test.info().annotations.push({ type: "warning", description: note });
-        return;
-      }
+      // 2026-12-09 (user request): no skip — fail when there is no unit to check the UI on.
+      expect(pick, "FAIL: [TC633] no unit outside the avoided units is in two or more active jobs — the UI roll-up check has nothing to run on").toBeTruthy();
       const label = pick.unit.hierarchy_label;
       const { unit, children } = await tracker.openUnitInTrackerAndExpand(feat1407.propertyName, label);
       const jobChildren = children.filter(c => c.kind === "job");
@@ -962,11 +968,8 @@ test.describe("Unit Tracker — FEAT-1407 multiple active jobs per unit", () => 
       const tree = (await tracker.unitTreeFromApi()).units;
       dated = tree.filter(t => t.jobs.some(j => j.job.contract_reno_start || j.job.contract_reno_end));
       Logger.info(`[TC634] ${dated.length} units have job rows with Reno Start/End dates: ${dated.map(t => t.unit.hierarchy_label).join(", ")}`);
-      if (!dated.length) {
-        const note = "[TC634] No job row on the property has Reno Start/End dates — nothing to check";
-        Logger.error(note);
-        test.info().annotations.push({ type: "warning", description: note });
-      }
+      // 2026-12-09 (user request): no skip — fail instead of passing with nothing checked.
+      expect(dated.length, "FAIL: [TC634] no job row on the property has Reno Start/End dates — the roll-up has nothing to check").toBeGreaterThan(0);
     });
     await test.step("Unit row Reno Start = earliest job start; Reno End = latest job end", async () => {
       const wrong = [];

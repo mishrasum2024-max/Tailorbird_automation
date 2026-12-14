@@ -475,11 +475,41 @@ class PropertiesHelper {
       await healingLocator(createPropertyButtonStrategies(this.page)).waitFor({
         state: "visible",
       });
+      // Added 2026-12-09 (insert-only): MCP-verified — "Create Property" renders DISABLED until the
+      // page's POST /api/authorization/check calls return (~1.2s locally; longer on a loaded beta).
+      // The force-click below skips Playwright's enabled check, and the browser drops a click on a
+      // disabled button: reproduced with those checks held 6s — disabled before and right after the
+      // click, no "Add property" modal in 15s, button enabled moments later but never clicked again
+      // (the CI TC581 failure: 65s wait below for a modal that was never opened). Wait for enabled.
+      await expect(
+        healingLocator(createPropertyButtonStrategies(this.page))
+      )
+        .toBeEnabled({ timeout: 60000 })
+        .catch(() =>
+          console.log(
+            "⚠️ Create Property still disabled after 60s — clicking anyway (modal wait below decides)"
+          )
+        );
 
       console.log("🖱 Clicking *Create Property* button...");
       await healingLocator(createPropertyButtonStrategies(this.page)).click({
         force: true,
       });
+      // Added 2026-12-09 (insert-only): if that click was still lost (modal not open after 10s), click
+      // once more — not forced, so it only lands on an enabled button that nothing (e.g. a modal
+      // that is just opening) covers; a blocked re-click gives up after 10s and the wait below decides.
+      const addPropertyModalOpened = await this.addPropertyDialog()
+        .waitFor({ state: "visible", timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!addPropertyModalOpened) {
+        console.log(
+          "🔁 Add Property modal not open after 10s — clicking *Create Property* once more..."
+        );
+        await healingLocator(createPropertyButtonStrategies(this.page))
+          .click({ timeout: 10000 })
+          .catch(() => {});
+      }
 
       console.log("📌 Waiting for Add Property modal to appear...");
       await this.addPropertyDialog().waitFor({

@@ -1133,10 +1133,17 @@ class UnitInteriorPage {
     if (!page.url().startsWith("http")) {
       await page.goto(process.env.DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
     }
+    // 2026-12-09 (TC629 CI, reproduced live): a Release Units drawer left open by a failed attempt puts
+    // .mantine-Drawer-overlay over the left panel and blocks the nav click. Close it first.
+    await this._feat1407CloseOpenReleaseDialog();
+    // 2026-12-09 (TC628 CI): the hover-only expander cannot recover the EMPTY left panel the beta
+    // org-null blip renders (no nav items, no Pin button); the pin guard reloads until it is pinned.
+    await require("../utils/leftPanelPinGuard").ensureLeftPanelPinnedRobust(page);
     await ensureLeftPanelExpanded(page);
     if (!(await nav.isVisible().catch(() => false))) {
       Logger.info(`[UnitInterior] "${label}" not in the left panel — starting again from the dashboard`);
       await page.goto(process.env.DASHBOARD_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
+      await require("../utils/leftPanelPinGuard").ensureLeftPanelPinnedRobust(page);
       await ensureLeftPanelExpanded(page);
     }
     await expect(nav, `FAIL: "${label}" must be in the left panel`).toBeVisible({ timeout: 80000 });
@@ -1412,11 +1419,36 @@ class UnitInteriorPage {
       } catch (e) {
         lastError = e;
         Logger.error(`[UnitInterior] Opening job #${jobId}'s Release dialog for units ${unitNumbers.join(", ")} failed (attempt ${attempt}/3): ${String(e.message).split("\n")[0]}`);
+        // 2026-12-09 (TC629 CI): the drawer may already be open when a later check fails; the next
+        // attempt's left-panel click would hit its overlay. Close it before retrying.
+        await this._feat1407CloseOpenReleaseDialog().catch(() => {});
         // Back-off before reloading the Jobs listing (slow beta), not a UI wait.
         await this.page.waitForTimeout(5000);
       }
     }
     throw lastError;
+  }
+
+  /**
+   * Added 2026-12-09. Closes a Release Units drawer that is still open (no-op otherwise).
+   * MCP-verified on Job C (unit 707, read-only): the dialog is a Mantine Drawer; Escape closes it and
+   * removes .mantine-Drawer-overlay, and so does its single "Close" button (the fallback here).
+   */
+  async _feat1407CloseOpenReleaseDialog() {
+    const dialog = this._feat1407ReleaseDialog().first();
+    const overlay = this.page.locator(".mantine-Drawer-overlay:visible").first();
+    const open =
+      (await dialog.isVisible().catch(() => false)) ||
+      (await overlay.isVisible().catch(() => false));
+    if (!open) return;
+    Logger.info("[UnitInterior] A Release Units drawer is still open — closing it (Escape)");
+    await this.page.keyboard.press("Escape").catch(() => {});
+    const closed = await dialog
+      .waitFor({ state: "hidden", timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!closed) await this.closeReleaseDialog();
+    await overlay.waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
   }
 
   /**

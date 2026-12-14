@@ -323,6 +323,11 @@ function multiActiveJobsStrategies(page) {
         dialogColumnHeaders: () => [
             { name: 'role:dialog>>role:columnheader', locator: dialog.getByRole('columnheader') },
             { name: 'role:dialog>>role:table>>role:columnheader', locator: dialog.getByRole('table').getByRole('columnheader') },
+            // 2026-12-09 (TC628/TC629 run + trace): this repo's locked @playwright/test 1.56.1 (what CI's
+            // `npm ci` installs) gives a plain <th> (no scope attribute) NO columnheader role — the dialog's
+            // <th>Units</th><th>Bid 1</th><th>Bid 2</th> matched 0 headers 180 times while 1.58.2 matches all 3.
+            // The table's own header cells; the .or() union returns each header once on both versions.
+            { name: 'role:dialog>>thead th', locator: dialog.locator('thead th') },
         ],
         /** One scope checkbox, named exactly "<unit> — <scope>". */
         scopeCheckbox: (unit, scope) => [
