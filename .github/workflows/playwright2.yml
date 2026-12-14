@@ -56,9 +56,13 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install
 
+      # Run mandatory tests first in serial
+      - name: Run @mandatory tests
+        run: npx playwright test --grep "@mandatory" --workers=1
+
       # Run TC21-TC37 tests
       - name: Run TC21-TC37 tests
-        run: npx playwright test TC02_menu.spec.js --workers=4
+        run: npx playwright test --grep "TC21|TC22|TC23|TC24|TC25|TC26|TC27|TC28|TC29|TC30|TC31|TC32|TC33|TC34|TC35|TC36|TC37" --workers=4
 
       - name: Upload Playwright report
         if: always()

@@ -56,7 +56,7 @@ jobs:
 
       # Run all remaining tests except mandatory
       - name: Run remaining tests
-        run: npx playwright test TC01_login.spec.js--workers=4
+        run: npx playwright test --grep "TC01|TC02|TC03|TC04|TC05|TC06|TC07|TC08|TC09|TC10|TC11|TC12|TC13|TC14|TC15|TC16|TC17|TC18|TC19|TC20" --grep-invert "@mandatory" --workers=4
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4
